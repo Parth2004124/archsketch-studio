@@ -112,6 +112,26 @@ export function initStudioUI(doc, renderer, tools) {
     e.currentTarget.classList.toggle('active', renderer.camera.walkMode);
   });
 
+  // Right panel show / hide (button or the \\ key); remembered between visits.
+  const rightTray = document.getElementById('right-tray');
+  const trayBtn = document.getElementById('btn-toggle-tray');
+  const setTrayHidden = (hidden) => {
+    rightTray.classList.toggle('tray-hidden', hidden);
+    trayBtn.classList.toggle('active', !hidden);
+    try { localStorage.setItem('archsketch_tray_hidden', hidden ? '1' : '0'); } catch {}
+  };
+  let trayStartHidden = false;
+  try { trayStartHidden = localStorage.getItem('archsketch_tray_hidden') === '1'; } catch {}
+  setTrayHidden(trayStartHidden);
+  trayBtn.addEventListener('click', () => setTrayHidden(!rightTray.classList.contains('tray-hidden')));
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (e.key === '\\' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) {
+      e.preventDefault();
+      setTrayHidden(!rightTray.classList.contains('tray-hidden'));
+    }
+  });
+
   // Template Loader
   const templateSelect = document.getElementById('template-select');
   templateSelect.addEventListener('change', (e) => {
