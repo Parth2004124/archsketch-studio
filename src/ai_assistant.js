@@ -214,7 +214,7 @@ export class InbuiltAIAssistant {
     if (/\b(clear|blank|empty|reset|start fresh|new site)\b/.test(lower)) {
       loadTemplate(doc, 'blank');
       renderer.zoomExtents();
-      return { reply: 'Cleared workspace to a blank architectural site with a 1.75 m scale figure.', undoable: false };
+      return { reply: 'Cleared workspace to a blank architectural site.', undoable: false };
     }
     if (/\b(apartment|2 bed|two bed|floor plan)\b/.test(lower) && /\b(load|open|switch|show|build|create)\b/.test(lower)) {
       loadTemplate(doc, 'apartment_plan');
