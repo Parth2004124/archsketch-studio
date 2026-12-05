@@ -135,10 +135,19 @@ export function initStudioUI(doc, renderer, tools) {
   // Template Loader
   const templateSelect = document.getElementById('template-select');
   templateSelect.addEventListener('change', (e) => {
-    if (!e.target.value) return;
-    loadTemplate(doc, e.target.value);
-    renderer.zoomExtents();
+    const value = e.target.value;
+    if (!value) return;
     e.target.value = '';
+    if (value.startsWith('file:')) {
+      // Saved models committed to the repo (e.g. models/my-home.archsketch.json)
+      fetch(value.slice(5), { cache: 'no-store' })
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+        .then((text) => { doc.deserialize(text, false); renderer.zoomExtents(); })
+        .catch((err) => alert('Could not load saved model: ' + err.message));
+      return;
+    }
+    loadTemplate(doc, value);
+    renderer.zoomExtents();
   });
 
   // Project Name & Save/Export
