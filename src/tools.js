@@ -490,12 +490,24 @@ export class ToolManager {
         return;
       }
 
-      if (this.renderer.camera.walkMode && e.buttons === 1) {
-        const dx = sx - this.lastScreen.x;
-        const dy = sy - this.lastScreen.y;
+      // A box-select drag whose button was released off-canvas never got a pointerup;
+      // end it here instead of letting the marquee follow the mouse forever.
+      if (this.activeTool === 'select' && this.state === 'dragging' && !(e.buttons & 1)) {
+        this.cancelCurrent();
+      }
+
+      if (this.renderer.camera.walkMode) {
+        if (e.buttons & 1) {
+          let dx = sx - this.lastScreen.x;
+          let dy = sy - this.lastScreen.y;
+          // Axis dominance: a mostly-sideways drag turns without tilting, and vice versa.
+          if (Math.abs(dy) < Math.abs(dx) * 0.35) dy = 0;
+          else if (Math.abs(dx) < Math.abs(dy) * 0.35) dx = 0;
+          this.renderer.camera.yaw -= dx * 0.0025;
+          this.renderer.camera.pitch = clamp(this.renderer.camera.pitch - dy * 0.0025, -1.2, 1.2);
+        }
+        // No hover/inference or tool previews while walking.
         this.lastScreen = { x: sx, y: sy };
-        this.renderer.camera.yaw -= dx * 0.004;
-        this.renderer.camera.pitch = clamp(this.renderer.camera.pitch - dy * 0.004, -1.4, 1.4);
         return;
       }
 
@@ -531,7 +543,9 @@ export class ToolManager {
           y: Math.sin(this.renderer.camera.yaw),
           z: 0,
         };
-        this.renderer.camera.eyePos = add3(this.renderer.camera.eyePos, scale3(forward, -e.deltaY * 0.01));
+        // ~0.4 m per wheel notch, capped so a fast scroll can't fling you out of the building.
+        const step = clamp(-e.deltaY * 0.004, -0.6, 0.6);
+        this.renderer.camera.eyePos = add3(this.renderer.camera.eyePos, scale3(forward, step));
       } else {
         this.renderer.camera.distance = clamp(this.renderer.camera.distance * factor, 1.2, 220);
         this.renderer.camera.orthoSize = clamp(this.renderer.camera.orthoSize * factor, 1.2, 220);
@@ -569,6 +583,8 @@ export class ToolManager {
       this.state = 'dragging';
       const rect = this.renderer.glCanvas.getBoundingClientRect();
       this.marqueeStart = { x: sx - rect.left, y: sy - rect.top };
+      // Keep receiving pointerup even if the drag is released outside the canvas.
+      try { this.renderer.hudCanvas.setPointerCapture(e.pointerId); } catch {}
       return;
     }
 

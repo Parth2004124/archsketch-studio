@@ -84,20 +84,28 @@ export function initStudioUI(doc, renderer, tools) {
     if (renderer.camera.walkMode) {
       renderer.camera.ortho = false;
       document.getElementById('btn-ortho').classList.remove('active');
-      const eye = renderer.getEyePosition();
-      const t = renderer.camera.target;
-      const dx = t.x - eye.x;
-      const dy = t.y - eye.y;
-      const dist2D = Math.hypot(dx, dy) || 1;
-      const startDist = Math.min(dist2D, 4.5);
-      renderer.camera.eyePos = {
-        x: t.x - (dx / dist2D) * startDist,
-        y: t.y - (dy / dist2D) * startDist,
-        z: 1.75,
-      };
+      tools.cancelCurrent();
+      tools.walkKeys.clear();
+      // Start just outside the model's footprint, level, looking at its centre,
+      // so the camera never spawns inside a wall, furniture or a scale figure.
+      const orbitEye = renderer.getEyePosition();
+      const m = doc.computeSceneMetrics();
+      const finite = Number.isFinite(m.min.x) && Number.isFinite(m.max.x);
+      const c = finite
+        ? { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2 }
+        : { x: renderer.camera.target.x, y: renderer.camera.target.y };
+      let dx = c.x - orbitEye.x;
+      let dy = c.y - orbitEye.y;
+      const d2 = Math.hypot(dx, dy) || 1;
+      dx /= d2; dy /= d2;
+      const halfAlong = finite
+        ? Math.abs(dx) * (m.max.x - m.min.x) / 2 + Math.abs(dy) * (m.max.y - m.min.y) / 2
+        : 4;
+      const back = halfAlong + 2.5;
+      renderer.camera.eyePos = { x: c.x - dx * back, y: c.y - dy * back, z: 1.75 };
       renderer.camera.yaw = Math.atan2(dy, dx);
-      renderer.camera.pitch = -0.05;
-      statusHint.textContent = 'Walk Mode (1.75m Eye Level): Use WASD or Arrow Keys to walk, Drag to look around, Scroll to step, Esc or Walk to exit.';
+      renderer.camera.pitch = 0;
+      statusHint.textContent = 'Walk Mode (1.75m Eye Level): W/S or ↑/↓ walk, ←/→ or Q/E turn, A/D sidestep, drag to look, Esc or Walk to exit.';
     } else {
       statusHint.textContent = TOOL_HINTS[tools.activeTool];
     }
@@ -664,7 +672,7 @@ export function initStudioUI(doc, renderer, tools) {
     // Walk mode WASD + Arrow keys + Esc to exit
     if (renderer.camera.walkMode && !isInput) {
       const k = e.key.toLowerCase();
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         e.preventDefault();
         tools.walkKeys.add(k);
         return;
