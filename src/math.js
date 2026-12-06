@@ -647,3 +647,32 @@ export function parseLengthInput(str, defaultUnit = 'm') {
   if (u === 'ft') return val * 0.3048;
   return val;
 }
+
+export function computeFaceFitUVs(pts3D, normal) {
+  const n = norm3(normal || { x: 0, y: 0, z: 1 });
+  let right, up;
+  if (Math.abs(n.z) < 0.92) {
+    right = norm3(cross3({ x: 0, y: 0, z: 1 }, n));
+    up = norm3(cross3(n, right));
+  } else {
+    right = { x: 1, y: 0, z: 0 };
+    up = { x: 0, y: n.z >= 0 ? 1 : -1, z: 0 };
+  }
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  const raw = pts3D.map((p) => {
+    const u = dot3(p, right);
+    const v = dot3(p, up);
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+    return { u, v };
+  });
+  const spanU = Math.max(1e-5, maxU - minU);
+  const spanV = Math.max(1e-5, maxV - minV);
+  return raw.map(({ u, v }) => ({
+    x: (u - minU) / spanU,
+    y: 1.0 - (v - minV) / spanV,
+  }));
+}
+

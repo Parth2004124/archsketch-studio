@@ -11,8 +11,9 @@ import {
   mat4Mul,
   mat4TransformPoint,
   mat4TransformDir,
+  computeFaceFitUVs,
 } from './math.js';
-import { generateProceduralTextureCanvas, hexToRgbNorm } from './materials.js';
+import { generateProceduralTextureCanvas, hexToRgbNorm, isPhotoCached } from './materials.js';
 
 const QUAD_VS = `#version 300 es
 precision highp float;
@@ -480,10 +481,8 @@ void main() {
   vec2 texel = 1.0 / uResolution;
   vec3 col = texture(uAccumTex, vUv).rgb;
 
-  // Perceptual tone-mapped bilateral denoiser (prevents HDR spikes from defeating edge weights)
+  // Crisp 5x5 perceptual edge-preserving denoiser (removes MC grain without blurring textures)
   if (uDenoise == 1) {
-    vec3 colTM = col / (vec3(1.0) + max(col, vec3(0.0)));
-    // Softly blend center pixel toward 3x3 local average when sample count is low to reject single-pixel spikes
     vec3 nbAvg = vec3(0.0);
     for (int ox = -1; ox <= 1; ox++) {
       for (int oy = -1; oy <= 1; oy++) {
@@ -493,20 +492,20 @@ void main() {
     }
     nbAvg /= 8.0;
     float spike = length((col - nbAvg) / (vec3(1.0) + max(nbAvg, vec3(0.0))));
-    vec3 ref = (spike > 0.25 && uFrame < 64) ? mix(col, nbAvg, 0.75) : col;
+    vec3 ref = (spike > 0.35 && uFrame < 64) ? mix(col, nbAvg, 0.70) : col;
     vec3 refTM = ref / (vec3(1.0) + max(ref, vec3(0.0)));
 
-    float rangeK = mix(2.2, 6.5, clamp(float(uFrame) / 48.0, 0.0, 1.0));
+    float rangeK = mix(3.2, 22.0, clamp(float(uFrame) / 36.0, 0.0, 1.0));
     vec3 sum = ref;
     float wSum = 1.0;
-    for (int x = -3; x <= 3; x++) {
-      for (int y = -3; y <= 3; y++) {
+    for (int x = -2; x <= 2; x++) {
+      for (int y = -2; y <= 2; y++) {
         if (x == 0 && y == 0) continue;
         float dist2 = float(x * x + y * y);
         vec3 s = texture(uAccumTex, vUv + vec2(float(x), float(y)) * texel).rgb;
         vec3 sTM = s / (vec3(1.0) + max(s, vec3(0.0)));
         float diff = length(sTM - refTM);
-        float w = exp(-diff * diff * rangeK * 8.0 - dist2 * 0.16);
+        float w = exp(-diff * diff * rangeK - dist2 * 0.25);
         sum += s * w;
         wSum += w;
       }
@@ -566,7 +565,7 @@ export class CyclesPathTracer {
       const dbg = this.gl.getExtension('WEBGL_debug_renderer_info');
       const rStr = dbg ? String(this.gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
       if (/swiftshader|llvmpipe|softpipe|software/i.test(rStr)) {
-        this.scale = 0.45;
+        this.scale = 0.50;
       }
     } catch {}
 
@@ -624,14 +623,21 @@ export class CyclesPathTracer {
 
     // 1. Upload 512x512 Texture2DArray for all materials (cached unless material signatures changed)
     const texSize = 512;
-    const matSig = matList.map((m) => `${m.id}:${m.color}:${m.texType}`).join('|');
+    const matSig = matList.map((m) => {
+      const pk = m.photoDataUrl ? (isPhotoCached(m.photoDataUrl, texSize) ? `P:${m.photoDataUrl.length}` : 'P:loading') : '';
+      return `${m.id}:${m.color}:${m.texType}:${pk}`;
+    }).join('|');
     if (!this.texArray || this._cachedMatSig !== matSig) {
       if (this.texArray) gl.deleteTexture(this.texArray);
       this.texArray = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
       gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, texSize, texSize, Math.max(1, matList.length));
       for (let i = 0; i < matList.length; i++) {
-        const c = generateProceduralTextureCanvas(matList[i], texSize);
+        const c = generateProceduralTextureCanvas(matList[i], texSize, () => {
+          this._cachedMatSig = '';
+          this.dirty = true;
+          this.reset();
+        });
         gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, texSize, texSize, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
       }
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -755,15 +761,16 @@ export class CyclesPathTracer {
           return fNorm;
         };
 
+        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, fNorm) : null;
         for (let i = 0; i < tri.indices.length; i += 3) {
           const i0 = tri.indices[i], i1 = tri.indices[i + 1], i2 = tri.indices[i + 2];
           const p0 = worldPts[i0], p1 = worldPts[i1], p2 = worldPts[i2];
           const n0 = getVNorm(p0, tri.pts3D[i0]);
           const n1 = getVNorm(p1, tri.pts3D[i1]);
           const n2 = getVNorm(p2, tri.pts3D[i2]);
-          const uv0 = { x: tri.uvs[i0].x / texScale, y: tri.uvs[i0].y / texScale };
-          const uv1 = { x: tri.uvs[i1].x / texScale, y: tri.uvs[i1].y / texScale };
-          const uv2 = { x: tri.uvs[i2].x / texScale, y: tri.uvs[i2].y / texScale };
+          const uv0 = fitUVs ? fitUVs[i0] : { x: tri.uvs[i0].x / texScale, y: tri.uvs[i0].y / texScale };
+          const uv1 = fitUVs ? fitUVs[i1] : { x: tri.uvs[i1].x / texScale, y: tri.uvs[i1].y / texScale };
+          const uv2 = fitUVs ? fitUVs[i2] : { x: tri.uvs[i2].x / texScale, y: tri.uvs[i2].y / texScale };
           const c = scale3(add3(p0, add3(p1, p2)), 1 / 3);
           tris.push({ p0, p1, p2, n0, n1, n2, fNorm, uv0, uv1, uv2, matIdx, c });
         }

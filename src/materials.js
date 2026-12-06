@@ -35,6 +35,22 @@ export function enrichMaterialPBR(raw) {
   const m = def ? { ...def, ...raw } : { ...raw };
   const key = `${m.id || ''} ${m.name || ''} ${m.category || ''}`;
 
+  // Uploaded real photos for frames -> preserve photoDataUrl & crisp satin photo-print PBR
+  if (m.texType === 'photo' || m.photoDataUrl) {
+    return {
+      ...m,
+      color: '#ffffff',
+      opacity: 1.0,
+      roughness: m.roughness ?? 0.22,
+      metallic: 0.0,
+      ior: 1.49,
+      bump: 0.01,
+      emissive: 0.0,
+      texType: 'photo',
+      scale: 1.0,
+    };
+  }
+
   // Silvered mirrors -> true specular metallic reflector (never semi-transparent grey)
   if (m.id === 'mirror' || /\bmirror\b/i.test(key)) {
     return {
@@ -176,7 +192,94 @@ function applyFastGrain(ctx, size, seed, amp, step = 1) {
   ctx.putImageData(img, 0, 0);
 }
 
-export function generateProceduralTextureCanvas(mat, size = 512) {
+const _photoImgCache = new Map();
+const _photoCallbacks = new Map();
+
+export function isPhotoCached(dataUrl, size = 512) {
+  return Boolean(dataUrl && _photoImgCache.has(`${dataUrl}|${size}`));
+}
+
+export function cachePhotoDataUrl(dataUrl, size = 512, onReady = null) {
+  if (!dataUrl) return null;
+  const key = `${dataUrl}|${size}`;
+  if (_photoImgCache.has(key)) return _photoImgCache.get(key);
+  if (onReady) {
+    if (!_photoCallbacks.has(key)) _photoCallbacks.set(key, new Set());
+    _photoCallbacks.get(key).add(onReady);
+  }
+  if (!_photoCallbacks.has(key + ':loading')) {
+    _photoCallbacks.set(key + ':loading', true);
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const g = c.getContext('2d');
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(img, 0, 0, size, size);
+      _photoImgCache.set(key, c);
+      _photoCallbacks.delete(key + ':loading');
+      const cbs = _photoCallbacks.get(key);
+      if (cbs) {
+        _photoCallbacks.delete(key);
+        for (const fn of cbs) {
+          try { fn(); } catch {}
+        }
+      }
+    };
+    img.onerror = () => {
+      _photoCallbacks.delete(key + ':loading');
+    };
+    img.src = dataUrl;
+  }
+  return null;
+}
+
+export function resizeImageFileToDataUrl(file, maxDim = 512) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Unsupported or corrupt image file.'));
+      img.onload = () => {
+        const w0 = img.naturalWidth || img.width || maxDim;
+        const h0 = img.naturalHeight || img.height || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w0, h0));
+        const w = Math.max(64, Math.round(w0 * scale));
+        const h = Math.max(64, Math.round(h0 * scale));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL('image/jpeg', 0.90);
+        // Pre-populate 512x512 GPU cache synchronously so texture appears immediately
+        const sq = document.createElement('canvas');
+        sq.width = maxDim;
+        sq.height = maxDim;
+        const sg = sq.getContext('2d');
+        sg.imageSmoothingEnabled = true;
+        sg.imageSmoothingQuality = 'high';
+        sg.drawImage(c, 0, 0, maxDim, maxDim);
+        _photoImgCache.set(`${dataUrl}|${maxDim}`, sq);
+        resolve(dataUrl);
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = null) {
+  if ((mat.texType === 'photo' || mat.photoDataUrl) && mat.photoDataUrl) {
+    const photoCanvas = cachePhotoDataUrl(mat.photoDataUrl, size, onPhotoReady);
+    if (photoCanvas) return photoCanvas;
+  }
+
   const cacheKey = `${mat.id}|${mat.color}|${mat.texType || 'solid'}|${size}`;
   const cached = _procCanvasCache.get(cacheKey);
   if (cached) return cached;
@@ -188,7 +291,7 @@ export function generateProceduralTextureCanvas(mat, size = 512) {
   const seed = mat.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17);
   const rng = mulberry32(seed);
 
-  ctx.fillStyle = mat.color;
+  ctx.fillStyle = mat.color || '#e5e7eb';
   ctx.fillRect(0, 0, size, size);
 
   const type = mat.texType || 'solid';

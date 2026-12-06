@@ -592,11 +592,27 @@ export class ToolManager {
       const pick = this.renderer.pickScene(sx, sy);
       if (pick) {
         this.doc.pushUndo('Paint Material');
+        const activeMat = this.doc.materials.get(this.doc.activeMaterialId);
+        const isPhoto = activeMat && activeMat.texType === 'photo';
         if (pick.type === 'group') {
           const grp = ctx.groups.get(pick.id);
-          if (grp) {
-            const subCtx = this.doc.contexts.get(grp.contextId);
-            if (subCtx) for (const f of subCtx.faces.values()) f.materialId = this.doc.activeMaterialId;
+          const subCtx = grp ? this.doc.contexts.get(pick.ctxId || grp.contextId) : null;
+          if (subCtx) {
+            if (isPhoto && pick.faceId) {
+              const targetFace = subCtx.faces.get(pick.faceId);
+              if (targetFace) {
+                if (e.shiftKey) {
+                  const oldMat = targetFace.materialId;
+                  for (const oface of subCtx.faces.values()) {
+                    if (oface.materialId === oldMat) oface.materialId = this.doc.activeMaterialId;
+                  }
+                } else {
+                  targetFace.materialId = this.doc.activeMaterialId;
+                }
+              }
+            } else {
+              for (const f of subCtx.faces.values()) f.materialId = this.doc.activeMaterialId;
+            }
           }
         } else if (pick.type === 'face') {
           const f = ctx.faces.get(pick.id);

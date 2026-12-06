@@ -20,8 +20,9 @@ import {
   rayTriangle,
   raySegmentClosest,
   formatLength,
+  computeFaceFitUVs,
 } from './math.js';
-import { generateProceduralTextureCanvas, hexToRgbNorm } from './materials.js';
+import { generateProceduralTextureCanvas, hexToRgbNorm, isPhotoCached } from './materials.js';
 
 const SHADOW_VS = `#version 300 es
 precision highp float;
@@ -384,18 +385,23 @@ export class CADRenderer {
   ensureMaterialTextures() {
     const gl = this.gl;
     for (const mat of this.doc.materials.values()) {
-      const sig = `${mat.color}|${mat.texType || 'solid'}`;
+      const photoKey = mat.photoDataUrl ? (isPhotoCached(mat.photoDataUrl, 512) ? `P:${mat.photoDataUrl.length}` : 'P:loading') : '';
+      const sig = `${mat.color}|${mat.texType || 'solid'}|${photoKey}`;
       if (this.textures.has(mat.id) && this.textureSigs.get(mat.id) === sig) continue;
       if (this.textures.has(mat.id)) gl.deleteTexture(this.textures.get(mat.id));
-      const canvas = generateProceduralTextureCanvas(mat, 512);
+      const canvas = generateProceduralTextureCanvas(mat, 512, () => {
+        this.ensureMaterialTextures();
+        this.doc.dirty = true;
+      });
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      const wrap = mat.texType === 'photo' ? gl.CLAMP_TO_EDGE : gl.REPEAT;
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
       if (this.anisoExt) {
         gl.texParameterf(gl.TEXTURE_2D, this.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
       }
@@ -692,6 +698,7 @@ export class CADRenderer {
         }
         const batch = matBatches.get(mat.id);
 
+        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, wn) : null;
         const triList = [];
         for (let i = 0; i < tri.indices.length; i += 3) {
           const i0 = tri.indices[i];
@@ -701,9 +708,9 @@ export class CADRenderer {
           const n0 = getVNorm(tri.pts3D[i0]);
           const n1 = getVNorm(tri.pts3D[i1]);
           const n2 = getVNorm(tri.pts3D[i2]);
-          const u0 = { x: tri.uvs[i0].x / texScale, y: tri.uvs[i0].y / texScale };
-          const u1 = { x: tri.uvs[i1].x / texScale, y: tri.uvs[i1].y / texScale };
-          const u2 = { x: tri.uvs[i2].x / texScale, y: tri.uvs[i2].y / texScale };
+          const u0 = fitUVs ? fitUVs[i0] : { x: tri.uvs[i0].x / texScale, y: tri.uvs[i0].y / texScale };
+          const u1 = fitUVs ? fitUVs[i1] : { x: tri.uvs[i1].x / texScale, y: tri.uvs[i1].y / texScale };
+          const u2 = fitUVs ? fitUVs[i2] : { x: tri.uvs[i2].x / texScale, y: tri.uvs[i2].y / texScale };
           const c = isDimmed ? [rgb[0] * 0.75 + 0.2, rgb[1] * 0.75 + 0.2, rgb[2] * 0.75 + 0.2, alpha] : [rgb[0], rgb[1], rgb[2], alpha];
           pushVert(batch.data, p0, n0, u0, c, isSel, isHov);
           pushVert(batch.data, p1, n1, u1, c, isSel, isHov);

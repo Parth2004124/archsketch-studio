@@ -20,6 +20,7 @@ import {
   exportPNG,
 } from './exporters.js';
 import { nextId } from './kernel.js';
+import { resizeImageFileToDataUrl } from './materials.js';
 import { TOOL_HINTS } from './tools.js';
 import { InbuiltAIAssistant, AI_QUICK_PROMPTS } from './ai_assistant.js';
 
@@ -252,6 +253,88 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     });
   }
 
+  // ---- Real Photo-on-Frame Feature ----
+  function applyPhotoMaterialToSelection(matId) {
+    const ctx = doc.activeContext;
+    if (doc.selected.faces.size > 0) {
+      doc.pushUndo('Apply Photo to Frame');
+      for (const fid of doc.selected.faces) {
+        const f = ctx.faces.get(fid);
+        if (f) f.materialId = matId;
+      }
+      doc.notify('paint');
+      return true;
+    }
+    if (doc.selected.groups.size > 0) {
+      let changed = 0;
+      doc.pushUndo('Apply Photo to Frame');
+      for (const gid of doc.selected.groups) {
+        const g = ctx.groups.get(gid);
+        const subCtx = g ? doc.contexts.get(g.contextId) : null;
+        if (!subCtx) continue;
+        const allFaces = Array.from(subCtx.faces.values());
+        let artFaces = allFaces.filter((f) => /^art_|^cushion_yellow|^photo_/i.test(f.materialId));
+        if (artFaces.length === 0) {
+          artFaces = allFaces.filter((f) => !/frame|wood|walnut|oak|cedar|steel|black|border|metal/i.test(f.materialId || '') && Math.abs(f.normal?.z ?? 0) < 0.85);
+        }
+        if (artFaces.length === 0 && allFaces.length > 0) {
+          artFaces = [allFaces.reduce((best, f) => ((f.area || 0) > (best.area || 0) ? f : best), allFaces[0])];
+        }
+        for (const f of artFaces) {
+          f.materialId = matId;
+          changed++;
+        }
+      }
+      if (changed > 0) {
+        doc.notify('paint');
+        return true;
+      }
+    }
+    tools.setTool('paint');
+    statusHint.textContent = 'Photo ready — click inside any frame or wall art face to apply it!';
+    return false;
+  }
+
+  const photoUploadInput = document.getElementById('photo-upload-input');
+  function triggerPhotoUpload() {
+    if (photoUploadInput) photoUploadInput.click();
+  }
+  document.getElementById('btn-add-photo')?.addEventListener('click', triggerPhotoUpload);
+  if (photoUploadInput) {
+    photoUploadInput.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizeImageFileToDataUrl(file, 512);
+        const cleanName = (file.name || 'Photo').replace(/\.[^.]+$/, '').slice(0, 22) || 'Frame Photo';
+        const id = nextId('photo');
+        doc.materials.set(id, {
+          id,
+          name: cleanName,
+          category: 'Photos',
+          color: '#ffffff',
+          opacity: 1.0,
+          roughness: 0.22,
+          metallic: 0.0,
+          ior: 1.49,
+          bump: 0.01,
+          emissive: 0.0,
+          texType: 'photo',
+          scale: 1.0,
+          photoDataUrl: dataUrl,
+        });
+        doc.activeMaterialId = id;
+        renderer.ensureMaterialTextures();
+        applyPhotoMaterialToSelection(id);
+        renderMaterialsPanel();
+      } catch (err) {
+        alert('Could not load image: ' + err.message);
+      } finally {
+        e.target.value = '';
+      }
+    });
+  }
+
   document.getElementById('btn-build-stair').addEventListener('click', () => {
     doc.pushUndo('Build Staircase');
     const grp = buildStaircaseGroup(doc, v3(0, 0, 0), {
@@ -422,6 +505,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
               ${doc.layers.map((l) => `<option value="${l.id}" ${l.id === f.layerId ? 'selected' : ''}>${l.name}</option>`).join('')}
             </select>
           </div>
+          <button id="sel-add-photo" class="mini-btn" style="width:100%;margin-top:6px;">Add / Change Photo...</button>
         `;
       }
     } else if (gCount === 1 && fCount === 0 && eCount === 0) {
@@ -440,6 +524,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
             <button id="sel-enter-grp" class="mini-btn">Edit Group</button>
             <button id="sel-lock-grp" class="mini-btn">${g.locked ? 'Unlock' : 'Lock'}</button>
           </div>
+          <button id="sel-add-photo" class="mini-btn" style="width:100%;margin-top:6px;">Add Photo to Frame...</button>
         `;
       }
     } else if (fCount + eCount + gCount > 0) {
@@ -451,6 +536,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
       selHtml = `
         <div class="info-kv"><span>Selected</span><strong>${fCount} Faces, ${eCount} Edges, ${gCount} Groups</strong></div>
         ${sumArea > 0 ? `<div class="info-kv"><span>Selected Area</span><strong>${formatArea(sumArea, doc.unit)}</strong></div>` : ''}
+        ${(fCount > 0 || gCount > 0) ? '<button id="sel-add-photo" class="mini-btn" style="width:100%;margin-top:6px;">Add Photo to Selection...</button>' : ''}
       `;
     } else {
       selHtml = `<div class="muted-note">Nothing selected. Click a face, edge, or group to inspect.</div>`;
@@ -505,6 +591,10 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
         if (g) { g.locked = !g.locked; doc.notify('lock'); }
       });
     }
+    const addPhotoSelBtn = document.getElementById('sel-add-photo');
+    if (addPhotoSelBtn) {
+      addPhotoSelBtn.addEventListener('click', triggerPhotoUpload);
+    }
   }
 
   // 2. Materials Palette
@@ -513,9 +603,12 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     let swatches = '';
     for (const mat of doc.materials.values()) {
       const active = doc.activeMaterialId === mat.id ? 'active' : '';
+      const chipStyle = (mat.texType === 'photo' && mat.photoDataUrl)
+        ? `background-image:url('${mat.photoDataUrl}');background-size:cover;background-position:center;`
+        : `background:${mat.color}; opacity:${mat.opacity}`;
       swatches += `
         <button class="mat-swatch ${active}" data-mat="${mat.id}" title="${mat.name} (${mat.category})">
-          <span class="mat-chip" style="background:${mat.color}; opacity:${mat.opacity}"></span>
+          <span class="mat-chip" style="${chipStyle}"></span>
           <span class="mat-name">${mat.name}</span>
         </button>
       `;
@@ -530,12 +623,16 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
           <button id="btn-add-custom-mat" class="mini-btn">Create</button>
         </div>
       </div>
+      <button id="btn-mat-add-photo" class="mini-btn" style="width:100%;margin-top:6px;">+ Upload Real Photo to Frame</button>
     `;
     el.querySelectorAll('[data-mat]').forEach((btn) => {
       btn.addEventListener('click', () => {
         doc.activeMaterialId = btn.dataset.mat;
-        // Also paint currently selected faces if any!
-        if (doc.selected.faces.size > 0) {
+        const m = doc.materials.get(doc.activeMaterialId);
+        // Also paint currently selected faces (or selected frame group when picking a photo)
+        if (m && m.texType === 'photo' && (doc.selected.faces.size > 0 || doc.selected.groups.size > 0)) {
+          applyPhotoMaterialToSelection(doc.activeMaterialId);
+        } else if (doc.selected.faces.size > 0) {
           doc.pushUndo('Apply Material');
           for (const fid of doc.selected.faces) {
             const f = doc.activeContext.faces.get(fid);
@@ -556,6 +653,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
       renderer.ensureMaterialTextures();
       renderMaterialsPanel();
     });
+    document.getElementById('btn-mat-add-photo')?.addEventListener('click', triggerPhotoUpload);
   }
 
   // 3. Styles & Sun Heliodon
