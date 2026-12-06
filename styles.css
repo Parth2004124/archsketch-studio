@@ -43,16 +43,16 @@ html, body {
 
 /* ---- TOP MENU & ACTION BAR ---- */
 #top-bar {
-  height: 40px;
+  min-height: 38px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px;
-  gap: 6px;
+  flex-wrap: wrap;
+  padding: 3px 8px;
+  gap: 4px 6px;
   flex-shrink: 0;
-  overflow-x: auto;
 }
 
 .brand-block {

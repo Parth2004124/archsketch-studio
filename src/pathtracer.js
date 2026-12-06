@@ -580,20 +580,23 @@ export class CyclesPathTracer {
     const matIndexMap = new Map();
     matList.forEach((m, i) => matIndexMap.set(m.id, i));
 
-    // 1. Upload 512x512 Texture2DArray for all materials
+    // 1. Upload 512x512 Texture2DArray for all materials (cached unless material count changed)
     const texSize = 512;
-    if (this.texArray) gl.deleteTexture(this.texArray);
-    this.texArray = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, texSize, texSize, Math.max(1, matList.length));
-    for (let i = 0; i < matList.length; i++) {
-      const c = generateProceduralTextureCanvas(matList[i], texSize);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, texSize, texSize, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    if (!this.texArray || this._cachedMatCount !== matList.length) {
+      if (this.texArray) gl.deleteTexture(this.texArray);
+      this.texArray = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, texSize, texSize, Math.max(1, matList.length));
+      for (let i = 0; i < matList.length; i++) {
+        const c = generateProceduralTextureCanvas(matList[i], texSize);
+        gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, i, texSize, texSize, 1, gl.RGBA, gl.UNSIGNED_BYTE, c);
+      }
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      this._cachedMatCount = matList.length;
     }
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
 
     // 2. Pack Material DataTexture (3 texels per material)
     const matFloats = new Float32Array(Math.max(1, matList.length) * 3 * 4);
@@ -628,18 +631,31 @@ export class CyclesPathTracer {
       const ctx = this.doc.contexts.get(ctxId);
       if (!ctx) return;
 
+      // Fast O(E) soft-edge lookup set
+      const softEdgeKeys = new Set();
+      for (const e of ctx.edges.values()) {
+        if (e.soft) {
+          softEdgeKeys.add(`${e.v1}|${e.v2}`);
+          softEdgeKeys.add(`${e.v2}|${e.v1}`);
+        }
+      }
+
       // Build soft-vertex smooth normal lookup inside context
       const vertSmoothSum = new Map();
       const faceSoftness = new Map();
       for (const face of ctx.faces.values()) {
         if (!this.doc.isLayerVisible(face.layerId)) continue;
         let hasSoft = false;
-        for (const lp of face.loops) {
-          for (let i = 0; i < lp.length; i++) {
-            const e = this.doc.findEdge(ctx, lp[i], lp[(i + 1) % lp.length]);
-            if (e && e.soft) { hasSoft = true; break; }
+        if (softEdgeKeys.size > 0) {
+          for (const lp of face.loops) {
+            for (let i = 0; i < lp.length; i++) {
+              if (softEdgeKeys.has(`${lp[i]}|${lp[(i + 1) % lp.length]}`)) {
+                hasSoft = true;
+                break;
+              }
+            }
+            if (hasSoft) break;
           }
-          if (hasSoft) break;
         }
         faceSoftness.set(face.id, hasSoft);
         if (hasSoft) {
