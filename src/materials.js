@@ -23,8 +23,118 @@ export const DEFAULT_MATERIALS = [
   { id: 'fridge_rose',  name: 'Refrigerator Finish',   category: 'Interior',  color: '#cf8290', opacity: 1.0, roughness: 0.22, metallic: 0.35,ior: 1.60, bump: 0.02, emissive: 0.0, texType: 'metal',     scale: 1.0 },
   { id: 'sofa_taupe',   name: 'Upholstery Taupe',      category: 'Interior',  color: '#9c8f86', opacity: 1.0, roughness: 0.90, metallic: 0.0, ior: 1.42, bump: 0.14, emissive: 0.0, texType: 'fabric',    scale: 1.2 },
   { id: 'walnut',       name: 'Dark Walnut Timber',    category: 'Timber',    color: '#5c3824', opacity: 1.0, roughness: 0.42, metallic: 0.0, ior: 1.48, bump: 0.20, emissive: 0.0, texType: 'wood',      scale: 1.8 },
-  { id: 'lamp_warm',    name: 'Warm Architectural LED',category: 'Lighting',  color: '#fff1d6', opacity: 1.0, roughness: 0.20, metallic: 0.0, ior: 1.45, bump: 0.0,  emissive: 4.5, texType: 'solid',     scale: 1.0 },
+  { id: 'lamp_warm',    name: 'Warm Architectural LED',category: 'Lighting',  color: '#fff1d6', opacity: 1.0, roughness: 0.20, metallic: 0.0, ior: 1.45, bump: 0.0,  emissive: 5.5, texType: 'solid',     scale: 1.0 },
+  { id: 'mirror',       name: 'Silvered Mirror',       category: 'Glazing',   color: '#edf2f5', opacity: 1.0, roughness: 0.015,metallic: 0.98,ior: 1.52, bump: 0.0,  emissive: 0.0, texType: 'solid',     scale: 1.0 },
 ];
+
+const DEFAULT_MAT_MAP = new Map(DEFAULT_MATERIALS.map((m) => [m.id, m]));
+
+export function enrichMaterialPBR(raw) {
+  if (!raw) return null;
+  const def = DEFAULT_MAT_MAP.get(raw.id);
+  const m = def ? { ...def, ...raw } : { ...raw };
+  const key = `${m.id || ''} ${m.name || ''} ${m.category || ''}`;
+
+  // Silvered mirrors -> true specular metallic reflector (never semi-transparent grey)
+  if (m.id === 'mirror' || /\bmirror\b/i.test(key)) {
+    return {
+      ...m,
+      color: def ? def.color : '#edf2f5',
+      opacity: 1.0,
+      roughness: 0.015,
+      metallic: 0.98,
+      ior: 1.52,
+      bump: 0.0,
+      emissive: 0.0,
+      texType: 'solid',
+    };
+  }
+
+  // Emissive light panels / ceiling fixtures
+  if (m.id === 'light_panel' || m.id === 'lamp_warm' || /ceiling light|light panel|led_panel|lamp_warm/i.test(key)) {
+    return {
+      ...m,
+      roughness: m.roughness ?? 0.22,
+      metallic: 0.0,
+      ior: 1.45,
+      bump: 0.0,
+      emissive: (m.emissive && m.emissive > 0) ? m.emissive : 5.5,
+      texType: 'solid',
+    };
+  }
+
+  // Upholstery, curtains, bedding, cushions -> woven fabric instead of noisy plaster
+  if (/fabric|cushion|sofa|curtain|towel|bed_sheet|lace|macrame/i.test(key)) {
+    const texType = (!m.texType || m.texType === 'plaster' || m.texType === 'siding') ? 'fabric' : m.texType;
+    return {
+      ...m,
+      texType,
+      metallic: m.metallic ?? 0.0,
+      roughness: m.roughness ?? 0.90,
+      ior: m.ior ?? 1.42,
+      bump: m.bump ?? 0.09,
+      emissive: m.emissive ?? 0.0,
+    };
+  }
+
+  // Brushed / anodized metals
+  if (m.texType === 'metal' || /\b(metal|gold|chrome|steel|aluminum|aluminium|brass|bronze|silver|copper)\b/i.test(key)) {
+    return {
+      ...m,
+      metallic: m.metallic ?? 0.90,
+      roughness: m.roughness ?? 0.26,
+      ior: m.ior ?? 2.10,
+      bump: m.bump ?? 0.02,
+      emissive: m.emissive ?? 0.0,
+    };
+  }
+
+  // Architectural glass & glazing
+  if (m.texType === 'glass' || /\b(glass|glazing)\b/i.test(key)) {
+    return {
+      ...m,
+      metallic: 0.0,
+      roughness: m.roughness ?? 0.03,
+      ior: m.ior ?? 1.52,
+      bump: m.bump ?? 0.0,
+      emissive: m.emissive ?? 0.0,
+    };
+  }
+
+  // Polished stone, marble, granite, floor tiles
+  if (m.texType === 'stone' || /\b(marble|granite|tile|stone|limestone|slate|concrete)\b/i.test(key)) {
+    const rough = m.roughness ?? 0.45;
+    return {
+      ...m,
+      metallic: 0.0,
+      roughness: rough,
+      ior: m.ior ?? 1.52,
+      bump: m.bump ?? (rough < 0.35 ? 0.015 : 0.08),
+      emissive: m.emissive ?? 0.0,
+    };
+  }
+
+  // Timber & wood veneers
+  if (m.texType === 'wood' || m.texType === 'siding' || /\b(wood|timber|oak|walnut|cedar|laminate)\b/i.test(key)) {
+    return {
+      ...m,
+      metallic: 0.0,
+      roughness: m.roughness ?? 0.42,
+      ior: m.ior ?? 1.48,
+      bump: m.bump ?? 0.10,
+      emissive: m.emissive ?? 0.0,
+    };
+  }
+
+  return {
+    ...m,
+    roughness: m.roughness ?? 0.72,
+    metallic: m.metallic ?? 0.0,
+    ior: m.ior ?? 1.48,
+    bump: m.bump ?? 0.02,
+    emissive: m.emissive ?? 0.0,
+  };
+}
 
 export function hexToRgbNorm(hex) {
   const clean = hex.replace('#', '');
@@ -43,56 +153,91 @@ function mulberry32(a) {
   };
 }
 
+const _procCanvasCache = new Map();
+
+function applyFastGrain(ctx, size, seed, amp, step = 1) {
+  const img = ctx.getImageData(0, 0, size, size);
+  const d = img.data;
+  let s = (seed | 0) || 1337;
+  for (let y = 0; y < size; y += step) {
+    for (let x = 0; x < size; x += step) {
+      s = (Math.imul(s ^ (s >>> 15), 0x85ebca6b) + 0xc2b2ae35) | 0;
+      const delta = (((s >>> 16) & 255) / 255 - 0.5) * amp;
+      for (let dy = 0; dy < step && y + dy < size; dy++) {
+        for (let dx = 0; dx < step && x + dx < size; dx++) {
+          const idx = ((y + dy) * size + (x + dx)) * 4;
+          d[idx] = Math.max(0, Math.min(255, d[idx] + delta));
+          d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1] + delta));
+          d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2] + delta));
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 export function generateProceduralTextureCanvas(mat, size = 512) {
+  const cacheKey = `${mat.id}|${mat.color}|${mat.texType || 'solid'}|${size}`;
+  const cached = _procCanvasCache.get(cacheKey);
+  if (cached) return cached;
+
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
-  const rng = mulberry32(
-    mat.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17)
-  );
+  const seed = mat.id.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 17);
+  const rng = mulberry32(seed);
 
   ctx.fillStyle = mat.color;
   ctx.fillRect(0, 0, size, size);
 
   const type = mat.texType || 'solid';
+  const key = `${mat.id || ''} ${mat.name || ''}`;
 
-  if (type === 'plaster' || type === 'noise') {
-    for (let i = 0; i < 6500; i++) {
+  if (type === 'plaster') {
+    for (let i = 0; i < 12; i++) {
       const x = rng() * size;
       const y = rng() * size;
-      const r = 1 + rng() * 3.5;
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.036)';
-      ctx.fillRect(x, y, r, r);
+      const r = size * (0.10 + rng() * 0.16);
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+      const tint = rng() > 0.5 ? '255,255,255' : '40,35,30';
+      grad.addColorStop(0, `rgba(${tint},0.020)`);
+      grad.addColorStop(1, `rgba(${tint},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
     }
+    applyFastGrain(ctx, size, seed, 5, 1);
+  } else if (type === 'noise') {
+    applyFastGrain(ctx, size, seed, 18, 2);
   } else if (type === 'fabric') {
-    for (let y = 0; y < size; y += 3) {
-      ctx.fillStyle = y % 6 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.045)';
-      ctx.fillRect(0, y, size, 1.5);
-    }
-    for (let x = 0; x < size; x += 3) {
-      ctx.fillStyle = x % 6 === 0 ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.04)';
-      ctx.fillRect(x, 0, 1.5, size);
-    }
+    const step = size >= 512 ? 3 : 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.025)';
+    for (let y = 0; y < size; y += step * 2) ctx.fillRect(0, y, size, 1.2);
+    ctx.fillStyle = 'rgba(0,0,0,0.028)';
+    for (let y = step; y < size; y += step * 2) ctx.fillRect(0, y, size, 1.2);
+    ctx.fillStyle = 'rgba(255,255,255,0.022)';
+    for (let x = 0; x < size; x += step * 2) ctx.fillRect(x, 0, 1.2, size);
+    ctx.fillStyle = 'rgba(0,0,0,0.024)';
+    for (let x = step; x < size; x += step * 2) ctx.fillRect(x, 0, 1.2, size);
+    applyFastGrain(ctx, size, seed + 5, 5, 1);
   } else if (type === 'concrete') {
     const rows = 4;
     const rh = size / rows;
     for (let r = 0; r < rows; r++) {
-      const shade = (rng() - 0.5) * 16;
+      const shade = (rng() - 0.5) * 14;
       ctx.fillStyle = shade > 0 ? `rgba(255,255,255,${shade / 255})` : `rgba(0,0,0,${-shade / 255})`;
       ctx.fillRect(0, r * rh, size, rh);
-      ctx.fillStyle = 'rgba(0,0,0,0.14)';
-      ctx.fillRect(0, r * rh, size, 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillStyle = 'rgba(0,0,0,0.10)';
+      ctx.fillRect(0, r * rh, size, 1.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
       ctx.beginPath();
-      ctx.arc(size * 0.25, r * rh + rh * 0.5, 4, 0, Math.PI * 2);
-      ctx.arc(size * 0.75, r * rh + rh * 0.5, 4, 0, Math.PI * 2);
+      ctx.arc(size * 0.25, r * rh + rh * 0.5, 3.5, 0, Math.PI * 2);
+      ctx.arc(size * 0.75, r * rh + rh * 0.5, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (let i = 0; i < 8000; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.045)';
-      ctx.fillRect(rng() * size, rng() * size, 2, 2);
-    }
+    applyFastGrain(ctx, size, seed + 9, 9, 1);
   } else if (type === 'brick') {
     const rows = 10;
     const cols = 5;
@@ -105,61 +250,79 @@ export function generateProceduralTextureCanvas(mat, size = 512) {
       for (let c = -1; c <= cols; c++) {
         const x = c * bw + offset;
         const y = r * bh;
-        const tint = (rng() - 0.5) * 32;
+        const tint = (rng() - 0.5) * 28;
         ctx.fillStyle = mat.color;
-        ctx.fillRect(x + 2.5, y + 2.5, bw - 5, bh - 5);
+        ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
         if (tint !== 0) {
           ctx.fillStyle = tint > 0 ? `rgba(255,220,180,${tint / 255})` : `rgba(20,10,5,${-tint / 255})`;
-          ctx.fillRect(x + 2.5, y + 2.5, bw - 5, bh - 5);
+          ctx.fillRect(x + 2, y + 2, bw - 4, bh - 4);
         }
       }
     }
   } else if (type === 'stone') {
-    const rows = 4;
+    const isMarble = /marble|granite|tile_white/i.test(key);
+    const rows = isMarble ? 2 : 4;
+    const colsPerRow = isMarble ? 2 : 3;
     const rh = size / rows;
     for (let r = 0; r < rows; r++) {
-      const cols = 2 + (r % 2);
+      const cols = isMarble ? colsPerRow : (2 + (r % 2));
       const cw = size / cols;
       for (let c = 0; c < cols; c++) {
-        const shade = (rng() - 0.5) * 20;
+        const shade = (rng() - 0.5) * (isMarble ? 8 : 16);
         ctx.fillStyle = shade > 0 ? `rgba(255,255,255,${shade / 255})` : `rgba(0,0,0,${-shade / 255})`;
         ctx.fillRect(c * cw + 1, r * rh + 1, cw - 2, rh - 2);
-        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
-        ctx.lineWidth = 2;
+        // Subtle organic marble/stone veins instead of blocky noise
+        if (isMarble) {
+          ctx.strokeStyle = 'rgba(130,130,128,0.09)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          const vx = c * cw + rng() * cw * 0.3;
+          const vy = r * rh + rng() * rh;
+          ctx.moveTo(vx, vy);
+          ctx.bezierCurveTo(vx + cw * 0.3, vy + (rng() - 0.5) * rh * 0.6, vx + cw * 0.7, vy + (rng() - 0.5) * rh * 0.6, vx + cw, vy + (rng() - 0.5) * rh * 0.5);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = isMarble ? 'rgba(0,0,0,0.065)' : 'rgba(0,0,0,0.11)';
+        ctx.lineWidth = isMarble ? 1.2 : 1.8;
         ctx.strokeRect(c * cw, r * rh, cw, rh);
       }
     }
-    for (let i = 0; i < 4500; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.035)';
-      ctx.fillRect(rng() * size, rng() * size, 2.5, 2.5);
+    if (!isMarble) {
+      applyFastGrain(ctx, size, seed + 13, 8, 2);
     }
   } else if (type === 'wood') {
     const planks = 6;
     const ph = size / planks;
     for (let p = 0; p < planks; p++) {
       const y = p * ph;
-      const shade = (rng() - 0.5) * 24;
+      const shade = (rng() - 0.5) * 20;
       ctx.fillStyle = shade > 0 ? `rgba(255,230,190,${shade / 255})` : `rgba(30,15,0,${-shade / 255})`;
       ctx.fillRect(0, y, size, ph);
-      for (let g = 0; g < 26; g++) {
-        ctx.fillStyle = 'rgba(60,30,10,0.07)';
-        ctx.fillRect(0, y + rng() * ph, size, 1 + rng() * 2);
+      for (let g = 0; g < 24; g++) {
+        ctx.fillStyle = rng() > 0.35 ? 'rgba(55,25,8,0.055)' : 'rgba(255,230,195,0.035)';
+        const gy = y + rng() * ph;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.bezierCurveTo(size * 0.33, gy + (rng() - 0.5) * 6, size * 0.66, gy + (rng() - 0.5) * 6, size, gy);
+        ctx.lineWidth = 0.8 + rng() * 1.4;
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.stroke();
       }
-      ctx.fillStyle = 'rgba(0,0,0,0.20)';
-      ctx.fillRect(0, y, size, 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      ctx.fillRect(0, y, size, 1.5);
       const joint = rng() * size;
-      ctx.fillRect(joint, y, 2, ph);
+      ctx.fillRect(joint, y, 1.5, ph);
     }
   } else if (type === 'siding') {
     const slats = 14;
     const sw = size / slats;
     for (let s = 0; s < slats; s++) {
       const x = s * sw;
-      const shade = (rng() - 0.5) * 26;
+      const shade = (rng() - 0.5) * 22;
       ctx.fillStyle = shade > 0 ? `rgba(255,230,200,${shade / 255})` : `rgba(0,0,0,${-shade / 255})`;
       ctx.fillRect(x, 0, sw, size);
-      ctx.fillStyle = 'rgba(0,0,0,0.24)';
-      ctx.fillRect(x, 0, 2.5, size);
+      ctx.fillStyle = 'rgba(0,0,0,0.20)';
+      ctx.fillRect(x, 0, 2, size);
     }
   } else if (type === 'seam') {
     const seams = 6;
@@ -167,10 +330,10 @@ export function generateProceduralTextureCanvas(mat, size = 512) {
     for (let s = 0; s < seams; s++) {
       const x = s * sw;
       const grad = ctx.createLinearGradient(x, 0, x + sw, 0);
-      grad.addColorStop(0, 'rgba(0,0,0,0.35)');
+      grad.addColorStop(0, 'rgba(0,0,0,0.32)');
       grad.addColorStop(0.08, 'rgba(255,255,255,0.14)');
       grad.addColorStop(0.5, 'rgba(0,0,0,0.0)');
-      grad.addColorStop(0.95, 'rgba(0,0,0,0.22)');
+      grad.addColorStop(0.95, 'rgba(0,0,0,0.20)');
       ctx.fillStyle = grad;
       ctx.fillRect(x, 0, sw, size);
     }
@@ -182,43 +345,41 @@ export function generateProceduralTextureCanvas(mat, size = 512) {
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const grad = ctx.createLinearGradient(c * cw, 0, (c + 1) * cw, 0);
-        grad.addColorStop(0, 'rgba(0,0,0,0.22)');
-        grad.addColorStop(0.4, 'rgba(255,255,255,0.12)');
-        grad.addColorStop(1, 'rgba(0,0,0,0.25)');
+        grad.addColorStop(0, 'rgba(0,0,0,0.18)');
+        grad.addColorStop(0.4, 'rgba(255,255,255,0.10)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.20)');
         ctx.fillStyle = grad;
         ctx.fillRect(c * cw, r * rh, cw, rh);
-        ctx.fillStyle = 'rgba(0,0,0,0.22)';
-        ctx.fillRect(c * cw, (r + 1) * rh - 2.5, cw, 2.5);
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.fillRect(c * cw, (r + 1) * rh - 2, cw, 2);
       }
     }
   } else if (type === 'glass') {
     const grad = ctx.createLinearGradient(0, 0, size, size);
-    grad.addColorStop(0, 'rgba(255,255,255,0.12)');
-    grad.addColorStop(0.5, 'rgba(255,255,255,0.02)');
-    grad.addColorStop(1, 'rgba(180,220,245,0.08)');
+    grad.addColorStop(0, 'rgba(255,255,255,0.08)');
+    grad.addColorStop(0.5, 'rgba(255,255,255,0.01)');
+    grad.addColorStop(1, 'rgba(180,220,245,0.06)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
   } else if (type === 'grass') {
-    for (let i = 0; i < 9000; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(170,215,90,0.09)' : 'rgba(20,50,15,0.11)';
-      ctx.fillRect(rng() * size, rng() * size, 2, 3.5);
-    }
+    applyFastGrain(ctx, size, seed + 17, 18, 2);
   } else if (type === 'water') {
-    for (let i = 0; i < 65; i++) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.11)';
-      ctx.lineWidth = 2;
+    for (let i = 0; i < 40; i++) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       const y = rng() * size;
       ctx.moveTo(0, y);
-      ctx.bezierCurveTo(size * 0.33, y + 8, size * 0.66, y - 8, size, y);
+      ctx.bezierCurveTo(size * 0.33, y + 7, size * 0.66, y - 7, size, y);
       ctx.stroke();
     }
   } else if (type === 'metal') {
-    for (let i = 0; i < 700; i++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.025)';
+    for (let i = 0; i < 350; i++) {
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.018)' : 'rgba(0,0,0,0.018)';
       ctx.fillRect(0, rng() * size, size, 1);
     }
   }
 
+  _procCanvasCache.set(cacheKey, canvas);
   return canvas;
 }

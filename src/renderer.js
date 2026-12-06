@@ -98,6 +98,7 @@ uniform int uShadowsEnabled;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uCamPos;
+uniform vec4 uMatParams; // x=roughness, y=metallic, z=emissive, w=0
 uniform vec4 uSectionPlanes[3];
 uniform int uSectionCount;
 uniform int uSectionFill;
@@ -122,6 +123,10 @@ float calcShadow(vec4 lightPos, vec3 n) {
     }
   }
   return shadow / 9.0;
+}
+
+vec3 acesFilmicRT(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
 }
 
 void main() {
@@ -165,17 +170,36 @@ void main() {
     alpha = 1.0;
   }
 
-  // Sun + Sky Hemisphere Lighting
+  float rough = clamp(uMatParams.x, 0.04, 1.0);
+  float metal = (uStyleMode == 0) ? clamp(uMatParams.y, 0.0, 1.0) : 0.0;
+  float emissive = (uStyleMode == 0) ? max(0.0, uMatParams.z) : 0.0;
+
+  // Linearized albedo & PBR Sun + Sky Environment Lighting
+  vec3 linAlbedo = pow(clamp(baseCol, 0.0, 1.0), vec3(2.2));
   float hemi = 0.5 + 0.5 * N.z;
-  vec3 skyAmb = mix(vec3(0.42, 0.44, 0.48), vec3(0.76, 0.82, 0.90), hemi);
+  vec3 skyAmb = mix(vec3(0.32, 0.30, 0.28), vec3(0.74, 0.84, 0.98), hemi);
   float diff = max(dot(N, uSunDir), 0.0);
   float shadow = calcShadow(vLightSpacePos, N);
 
   vec3 V = normalize(uCamPos - vWorldPos);
   vec3 H = normalize(uSunDir + V);
-  float spec = (alpha < 0.9) ? pow(max(dot(N, H), 0.0), 64.0) * 0.45 : pow(max(dot(N, H), 0.0), 24.0) * 0.05;
+  vec3 R = reflect(-V, N);
+  float rHemi = 0.5 + 0.5 * R.z;
+  vec3 envRefl = mix(vec3(0.30, 0.28, 0.26), vec3(0.75, 0.86, 1.04), pow(rHemi, 0.7));
 
-  vec3 lit = baseCol * (skyAmb * 0.60 + uSunColor * diff * (1.0 - shadow * 0.72) * 0.78) + uSunColor * spec * (1.0 - shadow);
+  float ndotv = max(dot(N, V), 0.0);
+  vec3 F0 = mix(vec3(0.04), linAlbedo, metal);
+  vec3 F = F0 + (1.0 - F0) * pow(1.0 - ndotv, 5.0);
+
+  float shininess = mix(180.0, 8.0, rough);
+  float specNorm = (shininess + 8.0) / 25.1327;
+  vec3 sunSpec = F * (pow(max(dot(N, H), 0.0), shininess) * specNorm * 0.12) * uSunColor * (1.0 - shadow);
+
+  vec3 diffTerm = linAlbedo * (1.0 - metal * 0.92) * (skyAmb * 0.52 + uSunColor * diff * (1.0 - shadow * 0.72) * 0.85);
+  vec3 envTerm = envRefl * F * mix(1.0, 0.15, rough) * 0.75;
+  vec3 litLin = diffTerm + sunSpec + envTerm + linAlbedo * emissive * 0.55;
+
+  vec3 lit = pow(acesFilmicRT(litLin * 1.15), vec3(1.0 / 2.2));
 
   // Subtle selection / hover highlight (SketchUp blue stipple feel)
   if (vSelected > 0.5) {
@@ -277,6 +301,7 @@ export class CADRenderer {
     // Visual & Heliodon settings
     this.styleMode = 0; // 0=shaded, 1=clay, 2=hidden, 3=xray, 4=monochrome
     this.showShadows = true;
+    this.showEdges = true;
     this.showGrid = true;
     this.showAxes = true;
     this.showProfiles = true;
@@ -308,6 +333,9 @@ export class CADRenderer {
     this.pickMeshes = [];
     this.pickEdges = [];
     this.textures = new Map();
+    this.textureSigs = new Map();
+    this.anisoExt = this.gl.getExtension('EXT_texture_filter_anisotropic') || this.gl.getExtension('WEBKIT_EXT_texture_filter_anisotropic');
+    this.maxAniso = this.anisoExt ? Math.min(8, this.gl.getParameter(this.anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 4) : 1;
 
     this.initGL();
     this.buildGridAndAxes();
@@ -356,8 +384,10 @@ export class CADRenderer {
   ensureMaterialTextures() {
     const gl = this.gl;
     for (const mat of this.doc.materials.values()) {
-      if (this.textures.has(mat.id)) continue;
-      const canvas = generateProceduralTextureCanvas(mat, 256);
+      const sig = `${mat.color}|${mat.texType || 'solid'}`;
+      if (this.textures.has(mat.id) && this.textureSigs.get(mat.id) === sig) continue;
+      if (this.textures.has(mat.id)) gl.deleteTexture(this.textures.get(mat.id));
+      const canvas = generateProceduralTextureCanvas(mat, 512);
       const tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
@@ -366,7 +396,11 @@ export class CADRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      if (this.anisoExt) {
+        gl.texParameterf(gl.TEXTURE_2D, this.anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, this.maxAniso);
+      }
       this.textures.set(mat.id, tex);
+      this.textureSigs.set(mat.id, sig);
     }
   }
 
@@ -586,6 +620,40 @@ export class CADRenderer {
       const ctx = this.doc.contexts.get(ctxId);
       if (!ctx) return;
 
+      const softEdgeKeys = new Set();
+      for (const e of ctx.edges.values()) {
+        if (e.soft) {
+          softEdgeKeys.add(`${e.v1}|${e.v2}`);
+          softEdgeKeys.add(`${e.v2}|${e.v1}`);
+        }
+      }
+      const vertSmoothSum = new Map();
+      const faceSoftness = new Map();
+      if (softEdgeKeys.size > 0) {
+        for (const face of ctx.faces.values()) {
+          if (!this.doc.isLayerVisible(face.layerId)) continue;
+          let hasSoft = false;
+          for (const lp of face.loops) {
+            for (let i = 0; i < lp.length; i++) {
+              if (softEdgeKeys.has(`${lp[i]}|${lp[(i + 1) % lp.length]}`)) {
+                hasSoft = true;
+                break;
+              }
+            }
+            if (hasSoft) break;
+          }
+          faceSoftness.set(face.id, hasSoft);
+          if (hasSoft) {
+            for (const lp of face.loops) {
+              for (const vid of lp) {
+                const cur = vertSmoothSum.get(vid) || v3();
+                vertSmoothSum.set(vid, add3(cur, face.normal));
+              }
+            }
+          }
+        }
+      }
+
       for (const face of ctx.faces.values()) {
         if (!this.doc.isLayerVisible(face.layerId)) continue;
         const tri = this.doc.triangulateFace(ctx, face);
@@ -606,6 +674,18 @@ export class CADRenderer {
 
         const wn = norm3(mat4TransformDir(worldMat, tri.normal));
         const worldPts = tri.pts3D.map((p) => mat4TransformPoint(worldMat, p));
+        const isSoft = faceSoftness.get(face.id);
+        const getVNorm = (ptLocal) => {
+          if (!isSoft) return wn;
+          for (const vid of face.loops[0]) {
+            const v = ctx.vertices.get(vid);
+            if (v && Math.hypot(v.x - ptLocal.x, v.y - ptLocal.y, v.z - ptLocal.z) < 1e-3) {
+              const sum = vertSmoothSum.get(vid);
+              if (sum) return norm3(mat4TransformDir(worldMat, sum));
+            }
+          }
+          return wn;
+        };
 
         if (!matBatches.has(mat.id)) {
           matBatches.set(mat.id, { mat, data: [], transparent: alpha < 0.99 });
@@ -618,13 +698,16 @@ export class CADRenderer {
           const i1 = tri.indices[i + 1];
           const i2 = tri.indices[i + 2];
           const p0 = worldPts[i0], p1 = worldPts[i1], p2 = worldPts[i2];
+          const n0 = getVNorm(tri.pts3D[i0]);
+          const n1 = getVNorm(tri.pts3D[i1]);
+          const n2 = getVNorm(tri.pts3D[i2]);
           const u0 = { x: tri.uvs[i0].x / texScale, y: tri.uvs[i0].y / texScale };
           const u1 = { x: tri.uvs[i1].x / texScale, y: tri.uvs[i1].y / texScale };
           const u2 = { x: tri.uvs[i2].x / texScale, y: tri.uvs[i2].y / texScale };
           const c = isDimmed ? [rgb[0] * 0.75 + 0.2, rgb[1] * 0.75 + 0.2, rgb[2] * 0.75 + 0.2, alpha] : [rgb[0], rgb[1], rgb[2], alpha];
-          pushVert(batch.data, p0, wn, u0, c, isSel, isHov);
-          pushVert(batch.data, p1, wn, u1, c, isSel, isHov);
-          pushVert(batch.data, p2, wn, u2, c, isSel, isHov);
+          pushVert(batch.data, p0, n0, u0, c, isSel, isHov);
+          pushVert(batch.data, p1, n1, u1, c, isSel, isHov);
+          pushVert(batch.data, p2, n2, u2, c, isSel, isHov);
           triList.push([p0, p1, p2]);
         }
 
@@ -947,6 +1030,7 @@ export class CADRenderer {
     gl.depthMask(true);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 1.0);
+    const uMatParamsLoc = gl.getUniformLocation(this.progFace, 'uMatParams');
     for (const b of this.cachedBatches.batches) {
       if (b.transparent || this.styleMode === 3) continue;
       gl.activeTexture(gl.TEXTURE0);
@@ -954,6 +1038,7 @@ export class CADRenderer {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1i(gl.getUniformLocation(this.progFace, 'uTex'), 0);
       gl.uniform1i(gl.getUniformLocation(this.progFace, 'uUseTex'), this.styleMode === 0 ? 1 : 0);
+      gl.uniform4f(uMatParamsLoc, b.mat.roughness ?? 0.65, b.mat.metallic ?? 0.0, b.mat.emissive ?? 0.0, 0.0);
       gl.bindVertexArray(b.vao);
       gl.drawArrays(gl.TRIANGLES, 0, b.count);
     }
@@ -987,6 +1072,7 @@ export class CADRenderer {
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1i(gl.getUniformLocation(this.progFace, 'uTex'), 0);
       gl.uniform1i(gl.getUniformLocation(this.progFace, 'uUseTex'), this.styleMode === 0 ? 1 : 0);
+      gl.uniform4f(uMatParamsLoc, b.mat.roughness ?? 0.05, b.mat.metallic ?? 0.0, b.mat.emissive ?? 0.0, 0.0);
       gl.bindVertexArray(b.vao);
       gl.drawArrays(gl.TRIANGLES, 0, b.count);
     }
@@ -994,7 +1080,7 @@ export class CADRenderer {
     gl.depthMask(true);
 
     // 4. Crisp Edges
-    if (this.cachedBatches.edgeCount > 0) {
+    if (this.cachedBatches.edgeCount > 0 && (this.showEdges || this.styleMode === 2)) {
       gl.useProgram(this.progLine);
       gl.uniformMatrix4fv(gl.getUniformLocation(this.progLine, 'uVP'), false, vp);
       gl.uniform4fv(gl.getUniformLocation(this.progLine, 'uSectionPlanes'), sectionFlat);

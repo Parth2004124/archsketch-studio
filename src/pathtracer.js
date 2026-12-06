@@ -57,7 +57,8 @@ uniform vec3 uSunColor;
 uniform float uSunIntensity;
 uniform float uSkyIntensity;
 uniform int uInteriorLights;
-uniform vec4 uLights[8]; // xyz = pos, w = intensity
+uniform int uLightCount;
+uniform vec4 uLights[12]; // xyz = pos, w = intensity
 
 uniform vec4 uSectionPlanes[3];
 uniform int uSectionCount;
@@ -179,7 +180,7 @@ bool isClipped(vec3 p) {
   return false;
 }
 
-HitInfo traceScene(vec3 ro, vec3 rd, float maxDist) {
+HitInfo traceScene(vec3 ro, vec3 rd, float maxDist, bool shadowMode) {
   HitInfo best;
   best.hit = false;
   best.t = maxDist;
@@ -220,10 +221,18 @@ HitInfo traceScene(vec3 ro, vec3 rd, float maxDist) {
         if (t > 0.0012 && t < best.t) {
           vec3 hp = ro + rd * t;
           if (uSectionCount > 0 && isClipped(hp)) continue;
+          int matIdx = int(t0.w + 0.5);
+          if (shadowMode) {
+            vec4 m1 = texelFetch(uMatTex, ivec2(matIdx * 3 + 1, 0), 0);
+            if (m1.g > 0.20 || m1.a > 0.5) continue;
+            best.hit = true;
+            best.t = t;
+            return best;
+          }
           best.hit = true;
           best.t = t;
           best.pos = hp;
-          best.matIdx = int(t0.w + 0.5);
+          best.matIdx = matIdx;
 
           vec4 nA = fetchTri(base + 3);
           vec4 nB = fetchTri(base + 4);
@@ -238,7 +247,6 @@ HitInfo traceScene(vec3 ro, vec3 rd, float maxDist) {
     } else {
       int left = int(n0.w + 0.5);
       int right = int(n1.w + 0.5);
-      // Push both children
       if (sp < 30) {
         stack[sp++] = right;
         stack[sp++] = left;
@@ -288,7 +296,7 @@ void main() {
   bool lastSpecular = true;
 
   for (int bounce = 0; bounce < 5; bounce++) {
-    HitInfo hit = traceScene(ro, rd, 400.0);
+    HitInfo hit = traceScene(ro, rd, 400.0, false);
     if (!hit.hit) {
       radiance += throughput * evalSky(rd, lastSpecular);
       break;
@@ -365,11 +373,11 @@ void main() {
       continue;
     }
 
-    // Next Event Estimation: Direct Soft Sun Shadow Ray
+    // Next Event Estimation: Direct Soft Sun Shadow Ray (passes through glass!)
     vec3 sunRayDir = sampleCone(uSunDir, 0.99985);
     float ndotl = dot(N, sunRayDir);
     if (ndotl > 0.0) {
-      HitInfo sh = traceScene(hit.pos + N * 0.0025, sunRayDir, 300.0);
+      HitInfo sh = traceScene(hit.pos + N * 0.0025, sunRayDir, 300.0, true);
       if (!sh.hit) {
         vec3 diffuseBRDF = albedo * (1.0 - metallic) / 3.14159265;
         vec3 F0 = mix(vec3(0.04), albedo, metallic);
@@ -385,23 +393,31 @@ void main() {
       }
     }
 
-    // Interior Warm Architectural Downlights (stochastic 1-light sampling = 6x faster, unbiased!)
-    if (uInteriorLights == 1 && bounce <= 2) {
-      int li = clamp(int(rand() * 6.0), 0, 5);
+    // Interior Warm Architectural Downlights (stochastic 1-light sampling across detected fixtures)
+    if (uInteriorLights == 1 && bounce <= 2 && uLightCount > 0) {
+      int li = clamp(int(rand() * float(uLightCount)), 0, uLightCount - 1);
       vec4 lp = uLights[li];
       if (lp.w > 0.0) {
-        vec3 jitterPos = lp.xyz + (vec3(rand(), rand(), rand()) - 0.5) * 0.4;
+        vec3 jitterPos = lp.xyz + (vec3(rand(), rand(), rand()) - 0.5) * 0.35;
         vec3 toL = jitterPos - hit.pos;
         float distSq = dot(toL, toL);
         float distL = sqrt(distSq);
         vec3 lDir = toL / distL;
         float lCos = dot(N, lDir);
-        if (lCos > 0.0 && distL < 10.0) {
-          HitInfo lsh = traceScene(hit.pos + N * 0.0025, lDir, distL - 0.05);
+        if (lCos > 0.0 && distL < 12.0) {
+          HitInfo lsh = traceScene(hit.pos + N * 0.0025, lDir, max(0.01, distL - 0.04), true);
           if (!lsh.hit) {
-            float atten = lp.w / (1.0 + 0.35 * distSq);
-            vec3 warmCol = vec3(1.0, 0.84, 0.64);
-            radiance += throughput * (albedo * (1.0 - metallic) / 3.14159265) * warmCol * atten * lCos * 6.0;
+            float atten = lp.w / (1.0 + 0.32 * distSq);
+            vec3 warmCol = vec3(1.0, 0.87, 0.70);
+            vec3 F0 = mix(vec3(0.04), albedo, metallic);
+            vec3 H = normalize(lDir - rd);
+            float ndoth = max(dot(N, H), 0.0);
+            float a = max(0.06, roughness * roughness);
+            float a2 = a * a;
+            float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+            float specL = (a2 / (3.14159265 * denom * denom)) * 0.16;
+            vec3 brdf = albedo * (1.0 - metallic) / 3.14159265 + F0 * specL;
+            radiance += throughput * brdf * warmCol * atten * lCos * float(uLightCount);
           }
         }
       }
@@ -414,15 +430,17 @@ void main() {
       throughput /= p;
     }
 
-    // Sample next bounce (Specular GGX vs Cosine Diffuse)
+    // Sample next bounce (Specular GGX on metals/glossy surfaces vs Cosine Diffuse on matte)
     vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    float specProb = clamp(mix(0.18 + (1.0 - roughness) * 0.45, 1.0, metallic), 0.1, 0.95);
+    float specProb = (roughness > 0.65 && metallic < 0.2)
+      ? 0.06
+      : clamp(mix(0.12 + (1.0 - roughness) * 0.55, 1.0, metallic), 0.08, 0.96);
     if (rand() < specProb) {
       vec3 H = sampleGGX(N, roughness);
       vec3 newDir = reflect(rd, H);
       if (dot(newDir, N) <= 0.0) break;
       float F = schlickFresnel(max(dot(H, -rd), 0.0), mix(1.45, 2.5, metallic));
-      throughput *= mix(F0, vec3(1.0), F) / specProb;
+      throughput *= min(mix(F0, vec3(1.0), F) / specProb, vec3(3.5));
       rd = newDir;
       lastSpecular = roughness < 0.25;
     } else {
@@ -447,6 +465,7 @@ uniform sampler2D uAccumTex;
 uniform vec2 uResolution;
 uniform float uExposure;
 uniform int uDenoise;
+uniform int uFrame;
 
 vec3 acesFilmic(vec3 x) {
   float a = 2.51;
@@ -461,17 +480,33 @@ void main() {
   vec2 texel = 1.0 / uResolution;
   vec3 col = texture(uAccumTex, vUv).rgb;
 
-  // 5x5 edge-preserving bilateral denoiser for creamy noise-free architectural surfaces
+  // Perceptual tone-mapped bilateral denoiser (prevents HDR spikes from defeating edge weights)
   if (uDenoise == 1) {
-    vec3 sum = col;
+    vec3 colTM = col / (vec3(1.0) + max(col, vec3(0.0)));
+    // Softly blend center pixel toward 3x3 local average when sample count is low to reject single-pixel spikes
+    vec3 nbAvg = vec3(0.0);
+    for (int ox = -1; ox <= 1; ox++) {
+      for (int oy = -1; oy <= 1; oy++) {
+        if (ox == 0 && oy == 0) continue;
+        nbAvg += texture(uAccumTex, vUv + vec2(float(ox), float(oy)) * texel).rgb;
+      }
+    }
+    nbAvg /= 8.0;
+    float spike = length((col - nbAvg) / (vec3(1.0) + max(nbAvg, vec3(0.0))));
+    vec3 ref = (spike > 0.25 && uFrame < 64) ? mix(col, nbAvg, 0.75) : col;
+    vec3 refTM = ref / (vec3(1.0) + max(ref, vec3(0.0)));
+
+    float rangeK = mix(2.2, 6.5, clamp(float(uFrame) / 48.0, 0.0, 1.0));
+    vec3 sum = ref;
     float wSum = 1.0;
-    for (int x = -2; x <= 2; x++) {
-      for (int y = -2; y <= 2; y++) {
+    for (int x = -3; x <= 3; x++) {
+      for (int y = -3; y <= 3; y++) {
         if (x == 0 && y == 0) continue;
         float dist2 = float(x * x + y * y);
         vec3 s = texture(uAccumTex, vUv + vec2(float(x), float(y)) * texel).rgb;
-        float diff = length(s - col);
-        float w = exp(-diff * 4.5 - dist2 * 0.28);
+        vec3 sTM = s / (vec3(1.0) + max(s, vec3(0.0)));
+        float diff = length(sTM - refTM);
+        float w = exp(-diff * diff * rangeK * 8.0 - dist2 * 0.16);
         sum += s * w;
         wSum += w;
       }
@@ -527,6 +562,13 @@ export class CyclesPathTracer {
     this.aperture = 0.0;
     this.focusDist = 10.0;
     this.scale = 1.0;
+    try {
+      const dbg = this.gl.getExtension('WEBGL_debug_renderer_info');
+      const rStr = dbg ? String(this.gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+      if (/swiftshader|llvmpipe|softpipe|software/i.test(rStr)) {
+        this.scale = 0.45;
+      }
+    } catch {}
 
     this.progPT = createProg(this.gl, QUAD_VS, PATHTRACE_FS);
     this.progDisp = createProg(this.gl, QUAD_VS, DISPLAY_FS);
@@ -580,9 +622,10 @@ export class CyclesPathTracer {
     const matIndexMap = new Map();
     matList.forEach((m, i) => matIndexMap.set(m.id, i));
 
-    // 1. Upload 512x512 Texture2DArray for all materials (cached unless material count changed)
+    // 1. Upload 512x512 Texture2DArray for all materials (cached unless material signatures changed)
     const texSize = 512;
-    if (!this.texArray || this._cachedMatCount !== matList.length) {
+    const matSig = matList.map((m) => `${m.id}:${m.color}:${m.texType}`).join('|');
+    if (!this.texArray || this._cachedMatSig !== matSig) {
       if (this.texArray) gl.deleteTexture(this.texArray);
       this.texArray = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texArray);
@@ -595,7 +638,7 @@ export class CyclesPathTracer {
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-      this._cachedMatCount = matList.length;
+      this._cachedMatSig = matSig;
     }
 
     // 2. Pack Material DataTexture (3 texels per material)
@@ -625,9 +668,12 @@ export class CyclesPathTracer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
 
-    // 3. Collect all visible triangles & compute smooth vertex normals for soft-edged geometry
+    // 3. Collect all visible triangles, smooth normals, and actual interior light fixtures
     const tris = [];
-    const visit = (ctxId, worldMat) => {
+    const lightCandidates = [];
+    const lampWarmIdx = matIndexMap.get('lamp_warm') ?? matIndexMap.get('light_panel') ?? -1;
+
+    const visit = (ctxId, worldMat, groupName = '') => {
       const ctx = this.doc.contexts.get(ctxId);
       if (!ctx) return;
 
@@ -668,16 +714,32 @@ export class CyclesPathTracer {
         }
       }
 
+      const inLightGroup = /ceiling light|light fixture|pendant|chandelier/i.test(groupName);
       for (const face of ctx.faces.values()) {
         if (!this.doc.isLayerVisible(face.layerId)) continue;
         const tri = this.doc.triangulateFace(ctx, face);
         if (!tri || !tri.indices.length) continue;
 
         const mat = this.doc.materials.get(face.materialId) || this.doc.materials.get('plaster');
-        const matIdx = matIndexMap.get(mat.id) ?? 0;
+        let matIdx = matIndexMap.get(mat.id) ?? 0;
+        const isEmissive = (mat.emissive ?? 0) > 0.5 || (inLightGroup && lampWarmIdx >= 0 && mat.id !== 'frame_white' && mat.id !== 'steel');
+        if (isEmissive && (mat.emissive ?? 0) <= 0.5 && lampWarmIdx >= 0) {
+          matIdx = lampWarmIdx;
+        }
         const texScale = mat.scale || 2.0;
         const fNorm = norm3(mat4TransformDir(worldMat, tri.normal));
         const worldPts = tri.pts3D.map((p) => mat4TransformPoint(worldMat, p));
+
+        if (isEmissive && worldPts.length > 0) {
+          let sx = 0, sy = 0, sz = 0;
+          for (const p of worldPts) { sx += p.x; sy += p.y; sz += p.z; }
+          const n = worldPts.length;
+          lightCandidates.push({
+            x: sx / n,
+            y: sy / n,
+            z: sz / n - 0.12, // Nudge below fixture plane to avoid self-shadowing
+          });
+        }
 
         // Map vertex coords to smoothed normals if face borders soft edges
         const isSoft = faceSoftness.get(face.id);
@@ -709,10 +771,28 @@ export class CyclesPathTracer {
 
       for (const grp of ctx.groups.values()) {
         if (grp.hidden || !this.doc.isLayerVisible(grp.layerId)) continue;
-        visit(grp.contextId, mat4Mul(worldMat, new Float32Array(grp.matrix)));
+        visit(grp.contextId, mat4Mul(worldMat, new Float32Array(grp.matrix)), grp.name || groupName);
       }
     };
-    visit(this.doc.rootContextId, mat4Identity());
+    visit(this.doc.rootContextId, mat4Identity(), '');
+
+    // Cluster detected lights into up to 12 room fixtures
+    const clustered = [];
+    for (const lc of lightCandidates) {
+      let merged = false;
+      for (const c of clustered) {
+        if (Math.hypot(c.x - lc.x, c.y - lc.y, c.z - lc.z) < 1.15) {
+          c.x = (c.x * c.n + lc.x) / (c.n + 1);
+          c.y = (c.y * c.n + lc.y) / (c.n + 1);
+          c.z = Math.min(c.z, lc.z);
+          c.n += 1;
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) clustered.push({ x: lc.x, y: lc.y, z: lc.z, n: 1 });
+    }
+    this._detectedLights = clustered.slice(0, 12);
 
     // 4. Build Binary BVH
     const nodes = [];
@@ -802,25 +882,53 @@ export class CyclesPathTracer {
     this.bvhTexWidth = bvhW;
 
     this.triCount = tris.length;
+    this._lightsFlat = null;
     this.frame = 0;
   }
 
   getInteriorLightsFlat() {
-    const m = this.doc.computeSceneMetrics();
-    const cx = (m.min.x + m.max.x) * 0.5;
-    const cy = (m.min.y + m.max.y) * 0.5;
-    const sx = Math.max(2, (m.max.x - m.min.x) * 0.25);
-    const sy = Math.max(2, (m.max.y - m.min.y) * 0.25);
-    const z = Math.min(2.65, m.max.z - 0.3);
-    // 6 balanced architectural ceiling fill lights across footprint
-    return new Float32Array([
-      cx - sx, cy + sy, z, 2.2,
-      cx + sx, cy + sy, z, 2.2,
-      cx - sx, cy - sy, z, 2.2,
-      cx + sx, cy - sy, z, 2.2,
-      cx,      cy,      z, 2.5,
-      cx + sx * 1.1, cy, z, 1.8,
-    ]);
+    if (this._lightsFlat) return { flat: this._lightsFlat, count: this._lightCount };
+    const flat = new Float32Array(12 * 4);
+    const detected = this._detectedLights || [];
+    let count = 0;
+
+    for (let i = 0; i < Math.min(12, detected.length); i++) {
+      const l = detected[i];
+      flat[i * 4 + 0] = l.x;
+      flat[i * 4 + 1] = l.y;
+      flat[i * 4 + 2] = l.z;
+      flat[i * 4 + 3] = 0.65;
+      count++;
+    }
+
+    // Add gentle room-scale ceiling fill only if fewer than 4 physical light fixtures exist
+    if (count < 4) {
+      const m = this.doc.computeSceneMetrics();
+      const cx = (m.min.x + m.max.x) * 0.5;
+      const cy = (m.min.y + m.max.y) * 0.5;
+      const sx = Math.max(2, (m.max.x - m.min.x) * 0.25);
+      const sy = Math.max(2, (m.max.y - m.min.y) * 0.25);
+      const z = Math.max(2.0, Math.min(2.65, m.max.z - 0.55));
+      const fallbacks = [
+        [cx - sx, cy + sy, z, 1.1],
+        [cx + sx, cy + sy, z, 1.1],
+        [cx - sx, cy - sy, z, 1.1],
+        [cx + sx, cy - sy, z, 1.1],
+        [cx, cy, z, 1.2],
+      ];
+      for (const fb of fallbacks) {
+        if (count >= 6) break;
+        flat[count * 4 + 0] = fb[0];
+        flat[count * 4 + 1] = fb[1];
+        flat[count * 4 + 2] = fb[2];
+        flat[count * 4 + 3] = fb[3];
+        count++;
+      }
+    }
+
+    this._lightsFlat = flat;
+    this._lightCount = count;
+    return { flat, count };
   }
 
   reset() {
@@ -831,6 +939,7 @@ export class CyclesPathTracer {
   renderStep(forceDisplay = false) {
     if (!this.active) return;
     const gl = this.gl;
+
     const rect = this.canvas.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.scale;
     const w = Math.max(64, Math.floor(rect.width * dpr));
@@ -901,12 +1010,14 @@ export class CyclesPathTracer {
       gl.uniform1f(gl.getUniformLocation(this.progPT, 'uFocusDist'), this.focusDist);
       gl.uniform1f(gl.getUniformLocation(this.progPT, 'uAperture'), this.aperture);
 
+      const { flat: lightsFlat, count: lightCount } = this.getInteriorLightsFlat();
       gl.uniform3f(gl.getUniformLocation(this.progPT, 'uSunDir'), sunDir.x, sunDir.y, sunDir.z);
       gl.uniform3f(gl.getUniformLocation(this.progPT, 'uSunColor'), sunColor[0], sunColor[1], sunColor[2]);
       gl.uniform1f(gl.getUniformLocation(this.progPT, 'uSunIntensity'), this.sunIntensity);
       gl.uniform1f(gl.getUniformLocation(this.progPT, 'uSkyIntensity'), this.skyIntensity);
       gl.uniform1i(gl.getUniformLocation(this.progPT, 'uInteriorLights'), this.interiorLights ? 1 : 0);
-      gl.uniform4fv(gl.getUniformLocation(this.progPT, 'uLights'), this.getInteriorLightsFlat());
+      gl.uniform1i(gl.getUniformLocation(this.progPT, 'uLightCount'), lightCount);
+      gl.uniform4fv(gl.getUniformLocation(this.progPT, 'uLights'), lightsFlat);
       gl.uniform4fv(gl.getUniformLocation(this.progPT, 'uSectionPlanes'), sectionFlat);
       gl.uniform1i(gl.getUniformLocation(this.progPT, 'uSectionCount'), sectionPlanes.length);
 
@@ -926,6 +1037,7 @@ export class CyclesPathTracer {
     gl.uniform2f(gl.getUniformLocation(this.progDisp, 'uResolution'), w, h);
     gl.uniform1f(gl.getUniformLocation(this.progDisp, 'uExposure'), this.exposure);
     gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uDenoise'), this.denoise && this.frame < 180 ? 1 : 0);
+    gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uFrame'), this.frame);
 
     gl.bindVertexArray(this.emptyVAO);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

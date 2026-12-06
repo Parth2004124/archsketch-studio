@@ -25,7 +25,7 @@ import {
   offsetPolygon2D,
   segIntersect2D,
 } from './math.js';
-import { DEFAULT_MATERIALS } from './materials.js';
+import { DEFAULT_MATERIALS, enrichMaterialPBR } from './materials.js';
 
 let globalIdCounter = 1;
 export function nextId(prefix = 'id') {
@@ -206,8 +206,13 @@ export class CADDocument {
     this.layers = data.layers || DEFAULT_LAYERS.map((l) => ({ ...l }));
 
     this.materials = new Map();
-    for (const m of (data.materials || DEFAULT_MATERIALS)) {
+    for (const m of DEFAULT_MATERIALS) {
       this.materials.set(m.id, { ...m });
+    }
+    if (Array.isArray(data.materials)) {
+      for (const m of data.materials) {
+        this.materials.set(m.id, enrichMaterialPBR(m));
+      }
     }
 
     this.contexts = new Map();

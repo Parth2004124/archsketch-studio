@@ -87,25 +87,31 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
       tools.cancelCurrent();
       tools.walkKeys.clear();
       // Start just outside the model's footprint, level, looking at its centre,
-      // so the camera never spawns inside a wall, furniture or a scale figure.
-      const orbitEye = renderer.getEyePosition();
-      const m = doc.computeSceneMetrics();
-      const finite = Number.isFinite(m.min.x) && Number.isFinite(m.max.x);
-      const c = finite
-        ? { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2 }
-        : { x: renderer.camera.target.x, y: renderer.camera.target.y };
-      let dx = c.x - orbitEye.x;
-      let dy = c.y - orbitEye.y;
-      const d2 = Math.hypot(dx, dy) || 1;
-      dx /= d2; dy /= d2;
-      const halfAlong = finite
-        ? Math.abs(dx) * (m.max.x - m.min.x) / 2 + Math.abs(dy) * (m.max.y - m.min.y) / 2
-        : 4;
-      const back = halfAlong + 2.5;
-      renderer.camera.eyePos = { x: c.x - dx * back, y: c.y - dy * back, z: 1.75 };
-      renderer.camera.yaw = Math.atan2(dy, dx);
-      renderer.camera.pitch = 0;
-      statusHint.textContent = 'Walk Mode (1.75m Eye Level): W/S or ↑/↓ walk, ←/→ or Q/E turn, A/D sidestep, drag to look, Esc or Walk to exit.';
+      const living = doc.labels.find((l) => /living/i.test(l.text || ''));
+      if (living && living.anchor) {
+        renderer.camera.eyePos = { x: living.anchor.x - 0.65, y: living.anchor.y + 1.55, z: 1.65 };
+        renderer.camera.yaw = -Math.PI * 0.44;
+        renderer.camera.pitch = -0.05;
+      } else {
+        const orbitEye = renderer.getEyePosition();
+        const m = doc.computeSceneMetrics();
+        const finite = Number.isFinite(m.min.x) && Number.isFinite(m.max.x);
+        const c = finite
+          ? { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2 }
+          : { x: renderer.camera.target.x, y: renderer.camera.target.y };
+        let dx = c.x - orbitEye.x;
+        let dy = c.y - orbitEye.y;
+        const d2 = Math.hypot(dx, dy) || 1;
+        dx /= d2; dy /= d2;
+        const halfAlong = finite
+          ? Math.abs(dx) * (m.max.x - m.min.x) / 2 + Math.abs(dy) * (m.max.y - m.min.y) / 2
+          : 4;
+        const back = halfAlong + 2.5;
+        renderer.camera.eyePos = { x: c.x - dx * back, y: c.y - dy * back, z: 1.75 };
+        renderer.camera.yaw = Math.atan2(dy, dx);
+        renderer.camera.pitch = 0;
+      }
+      statusHint.textContent = 'Walk Mode (1.65m Eye Level): W/S or ↑/↓ walk, ←/→ or Q/E turn, A/D sidestep, drag to look, Esc or Walk to exit.';
     } else {
       statusHint.textContent = TOOL_HINTS[tools.activeTool];
     }
@@ -196,22 +202,36 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
   const ptBtn = document.getElementById('btn-cycles-render');
   const ptCanvas = document.getElementById('pt-canvas');
   const ptHudBar = document.getElementById('pt-hud-bar');
+  const ptPauseBtn = document.getElementById('pt-pause');
+  const syncPauseBtn = () => {
+    if (!ptPauseBtn || !pathTracer) return;
+    ptPauseBtn.textContent = pathTracer.paused ? 'Resume' : 'Pause';
+    ptPauseBtn.classList.toggle('active', pathTracer.paused);
+  };
   const setRaytraceActive = (on) => {
     if (!pathTracer) return;
     pathTracer.active = on;
+    if (on) pathTracer.paused = false;
+    syncPauseBtn();
     ptCanvas.style.display = on ? 'block' : 'none';
     ptHudBar.style.display = on ? 'flex' : 'none';
     ptBtn.classList.toggle('active', on);
     if (on) {
       pathTracer.buildSceneData();
       pathTracer.reset();
-      statusHint.textContent = 'Cycles GPU Raytracer active — Pause camera to accumulate 256 samples; drag/orbit anytime to re-frame.';
+      statusHint.textContent = 'Cycles GPU Raytracer active — Pause anytime to freeze accumulation; drag/orbit anytime to re-frame.';
     } else {
       statusHint.textContent = TOOL_HINTS[tools.activeTool];
     }
   };
   if (ptBtn && pathTracer) {
     ptBtn.addEventListener('click', () => setRaytraceActive(!pathTracer.active));
+    if (ptPauseBtn) {
+      ptPauseBtn.addEventListener('click', () => {
+        pathTracer.paused = !pathTracer.paused;
+        syncPauseBtn();
+      });
+    }
     document.getElementById('pt-exit').addEventListener('click', () => setRaytraceActive(false));
     document.getElementById('pt-exposure').addEventListener('input', (e) => { pathTracer.exposure = parseFloat(e.target.value); pathTracer.displayDirty = true; });
     document.getElementById('pt-sun-int').addEventListener('input', (e) => { pathTracer.sunIntensity = parseFloat(e.target.value); pathTracer.reset(); });
@@ -547,6 +567,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
       });
     });
     document.getElementById('chk-shadows').addEventListener('change', (e) => { renderer.showShadows = e.target.checked; });
+    document.getElementById('chk-edges').addEventListener('change', (e) => { renderer.showEdges = e.target.checked; });
     document.getElementById('chk-profiles').addEventListener('change', (e) => { renderer.showProfiles = e.target.checked; doc.dirty = true; });
     document.getElementById('chk-grid').addEventListener('change', (e) => { renderer.showGrid = e.target.checked; });
     document.getElementById('chk-axes').addEventListener('change', (e) => { renderer.showAxes = e.target.checked; });
