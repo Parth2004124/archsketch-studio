@@ -922,9 +922,6 @@ export function buildApartmentFromPlan(doc) {
     addSphere(c, doc, pxW(710), pyW(520), Z0 + 1.65, 0.16, 0.16, 0.14, 12, 8, 'lamp_warm', 'layer_entourage');
   });
 
-  // Scale Figure on Balcony & Living Room
-  buildScalePersonGroup(doc, v3(pxW(830), pyW(100), Z0), -1.2);
-  buildScalePersonGroup(doc, v3(pxW(860), pyW(460), Z0), 2.4);
 
   // Optional Roof Slab on Roof Layer (hidden by default so interior rooms read like a 3D dollhouse, toggleable in Layers!)
   const roofLayer = doc.layers.find((l) => l.id === 'layer_roof');
@@ -979,7 +976,6 @@ export function loadTemplate(doc, templateName) {
 
   if (templateName === 'blank') {
     doc.projectName = 'Blank Architectural Site';
-    buildScalePersonGroup(doc, v3(1.2, 1.0, 0), 0.3);
     doc.notify('load');
     return;
   }
@@ -1020,8 +1016,6 @@ export function loadTemplate(doc, templateName) {
     buildTreeGroup(doc, v3(-8, -7, 0.15), 'canopy');
     buildTreeGroup(doc, v3(8.5, 6.5, 0.15), 'canopy');
     buildTreeGroup(doc, v3(9, -6.5, 0.15), 'cypress');
-    buildScalePersonGroup(doc, v3(1, -8, 0.15), 0.4);
-    buildScalePersonGroup(doc, v3(2.1, -7.4, 0.15), -0.6);
 
     doc.dimensions.push({ id: nextId('dim'), p1: v3(-6, -6, 0.15), p2: v3(7, -6, 0.15), offsetVec: v3(0, -1.6, 0), layerId: 'layer_annotations' });
     doc.labels.push({ id: nextId('lbl'), p: v3(0, -1, 23.0), anchor: v3(0, -1, 22.85), text: 'Tower Crown +22.85m', layerId: 'layer_annotations' });
@@ -1078,12 +1072,10 @@ export function loadTemplate(doc, templateName) {
   buildFurnitureGroup(doc, v3(-4.2, 2.0, 0.25), 0, 'sofa');
   buildFurnitureGroup(doc, v3(2.6, 2.4, 0.25), Math.PI * 0.5, 'dining');
 
-  // Landscape trees & human scale figures
+  // Landscape trees
   buildTreeGroup(doc, v3(-9.5, -4.5, 0), 'canopy');
   buildTreeGroup(doc, v3(9.2, 3.5, 0), 'cypress');
   buildTreeGroup(doc, v3(10.0, -3.5, 0), 'canopy');
-  buildScalePersonGroup(doc, v3(-4.6, -4.2, 0.35), 0.6);
-  buildScalePersonGroup(doc, v3(0.5, -2.2, 0.25), -0.3);
 
   // Architectural Dimension & Callout
   doc.dimensions.push({

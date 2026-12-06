@@ -208,13 +208,17 @@ async function boot() {
     }
 
     if (renderer.camera.walkMode && tools.walkKeys.size > 0) {
-      const speed = 5.5 * dt;
+      const keys = tools.walkKeys;
+      const turnSpeed = 1.8 * dt; // rad per frame-second
+      if (keys.has('arrowleft') || keys.has('q')) renderer.camera.yaw += turnSpeed;
+      if (keys.has('arrowright') || keys.has('e')) renderer.camera.yaw -= turnSpeed;
+      const speed = 3.2 * dt;
       const fwd = { x: Math.cos(renderer.camera.yaw), y: Math.sin(renderer.camera.yaw), z: 0 };
       const right = { x: Math.sin(renderer.camera.yaw), y: -Math.cos(renderer.camera.yaw), z: 0 };
-      if (tools.walkKeys.has('w') || tools.walkKeys.has('arrowup')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(fwd, speed));
-      if (tools.walkKeys.has('s') || tools.walkKeys.has('arrowdown')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(fwd, -speed));
-      if (tools.walkKeys.has('d') || tools.walkKeys.has('arrowright')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(right, speed));
-      if (tools.walkKeys.has('a') || tools.walkKeys.has('arrowleft')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(right, -speed));
+      if (keys.has('w') || keys.has('arrowup')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(fwd, speed));
+      if (keys.has('s') || keys.has('arrowdown')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(fwd, -speed));
+      if (keys.has('d')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(right, speed));
+      if (keys.has('a')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(right, -speed));
     }
 
     if (pathTracer.active) {

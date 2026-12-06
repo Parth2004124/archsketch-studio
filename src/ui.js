@@ -84,33 +84,70 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     if (renderer.camera.walkMode) {
       renderer.camera.ortho = false;
       document.getElementById('btn-ortho').classList.remove('active');
-      const eye = renderer.getEyePosition();
-      const t = renderer.camera.target;
-      const dx = t.x - eye.x;
-      const dy = t.y - eye.y;
-      const dist2D = Math.hypot(dx, dy) || 1;
-      const startDist = Math.min(dist2D, 4.5);
-      renderer.camera.eyePos = {
-        x: t.x - (dx / dist2D) * startDist,
-        y: t.y - (dy / dist2D) * startDist,
-        z: 1.75,
-      };
+      tools.cancelCurrent();
+      tools.walkKeys.clear();
+      // Start just outside the model's footprint, level, looking at its centre,
+      // so the camera never spawns inside a wall, furniture or a scale figure.
+      const orbitEye = renderer.getEyePosition();
+      const m = doc.computeSceneMetrics();
+      const finite = Number.isFinite(m.min.x) && Number.isFinite(m.max.x);
+      const c = finite
+        ? { x: (m.min.x + m.max.x) / 2, y: (m.min.y + m.max.y) / 2 }
+        : { x: renderer.camera.target.x, y: renderer.camera.target.y };
+      let dx = c.x - orbitEye.x;
+      let dy = c.y - orbitEye.y;
+      const d2 = Math.hypot(dx, dy) || 1;
+      dx /= d2; dy /= d2;
+      const halfAlong = finite
+        ? Math.abs(dx) * (m.max.x - m.min.x) / 2 + Math.abs(dy) * (m.max.y - m.min.y) / 2
+        : 4;
+      const back = halfAlong + 2.5;
+      renderer.camera.eyePos = { x: c.x - dx * back, y: c.y - dy * back, z: 1.75 };
       renderer.camera.yaw = Math.atan2(dy, dx);
-      renderer.camera.pitch = -0.05;
-      statusHint.textContent = 'Walk Mode (1.75m Eye Level): Use WASD or Arrow Keys to walk, Drag to look around, Scroll to step, Esc or Walk to exit.';
+      renderer.camera.pitch = 0;
+      statusHint.textContent = 'Walk Mode (1.75m Eye Level): W/S or ↑/↓ walk, ←/→ or Q/E turn, A/D sidestep, drag to look, Esc or Walk to exit.';
     } else {
       statusHint.textContent = TOOL_HINTS[tools.activeTool];
     }
     e.currentTarget.classList.toggle('active', renderer.camera.walkMode);
   });
 
+  // Right panel show / hide (button or the \\ key); remembered between visits.
+  const rightTray = document.getElementById('right-tray');
+  const trayBtn = document.getElementById('btn-toggle-tray');
+  const setTrayHidden = (hidden) => {
+    rightTray.classList.toggle('tray-hidden', hidden);
+    trayBtn.classList.toggle('active', !hidden);
+    try { localStorage.setItem('archsketch_tray_hidden', hidden ? '1' : '0'); } catch {}
+  };
+  let trayStartHidden = false;
+  try { trayStartHidden = localStorage.getItem('archsketch_tray_hidden') === '1'; } catch {}
+  setTrayHidden(trayStartHidden);
+  trayBtn.addEventListener('click', () => setTrayHidden(!rightTray.classList.contains('tray-hidden')));
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    if (e.key === '\\' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) {
+      e.preventDefault();
+      setTrayHidden(!rightTray.classList.contains('tray-hidden'));
+    }
+  });
+
   // Template Loader
   const templateSelect = document.getElementById('template-select');
   templateSelect.addEventListener('change', (e) => {
-    if (!e.target.value) return;
-    loadTemplate(doc, e.target.value);
-    renderer.zoomExtents();
+    const value = e.target.value;
+    if (!value) return;
     e.target.value = '';
+    if (value.startsWith('file:')) {
+      // Saved models committed to the repo (e.g. models/my-home.archsketch.json)
+      fetch(value.slice(5), { cache: 'no-store' })
+        .then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.text(); })
+        .then((text) => { doc.deserialize(text, false); renderer.zoomExtents(); })
+        .catch((err) => alert('Could not load saved model: ' + err.message));
+      return;
+    }
+    loadTemplate(doc, value);
+    renderer.zoomExtents();
   });
 
   // Project Name & Save/Export
@@ -704,7 +741,7 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     // Walk mode WASD + Arrow keys + Esc to exit
     if (renderer.camera.walkMode && !isInput) {
       const k = e.key.toLowerCase();
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         e.preventDefault();
         tools.walkKeys.add(k);
         return;

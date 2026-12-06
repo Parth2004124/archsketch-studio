@@ -214,7 +214,7 @@ export class InbuiltAIAssistant {
     if (/\b(clear|blank|empty|reset|start fresh|new site)\b/.test(lower)) {
       loadTemplate(doc, 'blank');
       renderer.zoomExtents();
-      return { reply: 'Cleared workspace to a blank architectural site with a 1.75 m scale figure.', undoable: false };
+      return { reply: 'Cleared workspace to a blank architectural site.', undoable: false };
     }
     if (/\b(apartment|2 bed|two bed|floor plan)\b/.test(lower) && /\b(load|open|switch|show|build|create)\b/.test(lower)) {
       loadTemplate(doc, 'apartment_plan');
@@ -248,7 +248,7 @@ export class InbuiltAIAssistant {
         return { reply: 'Exited Walk Mode.', undoable: false };
       }
       if (!renderer.camera.walkMode && btn) btn.click();
-      return { reply: 'Entered **Walk Mode** (`1.75 m` eye level). Use `WASD` or Arrow Keys to walk and drag to look around.', undoable: false };
+      return { reply: 'Entered **Walk Mode** (`1.75 m` eye level). Hold `W`/`S` (or ↑/↓) to walk, `←`/`→` or `Q`/`E` to turn, `A`/`D` to sidestep, and drag to look around.', undoable: false };
     }
     if (/\b(top view|plan view|bird.?s eye)\b/.test(lower)) {
       renderer.setStandardView('top');

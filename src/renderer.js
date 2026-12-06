@@ -684,6 +684,7 @@ export class CADRenderer {
       // Nested Groups
       for (const grp of ctx.groups.values()) {
         if (grp.hidden || !this.doc.isLayerVisible(grp.layerId)) continue;
+        if (this.walkHiddenGroups && this.walkHiddenGroups.has(grp.id)) continue;
         const gMat = mat4Mul(worldMat, new Float32Array(grp.matrix));
         const childIsActive = grp.contextId === activeCtxId;
         const topGroupForHit = isActiveCtx ? grp.id : parentGroupId;
@@ -846,7 +847,28 @@ export class CADRenderer {
       this.hudCanvas.height = ph;
     }
 
-    if (this.doc.dirty || !this.cachedBatches) {
+    // In Walk Mode, hide any scale figure the eye is standing in, so you don't see
+    // the inside of a 1.75 m figure's head as if it were your own body.
+    const nearIds = [];
+    if (this.camera.walkMode) {
+      const rootCtx = this.doc.contexts.get(this.doc.rootContextId);
+      const eyeP = this.camera.eyePos;
+      if (rootCtx) {
+        for (const grp of rootCtx.groups.values()) {
+          if (!grp.name || !grp.name.startsWith('Scale Figure')) continue;
+          if (Math.hypot(grp.matrix[12] - eyeP.x, grp.matrix[13] - eyeP.y) < 0.9) nearIds.push(grp.id);
+        }
+      }
+    }
+    const nearKey = nearIds.join(',');
+    if (nearKey !== (this.walkHiddenKey || '')) {
+      this.walkHiddenKey = nearKey;
+      this.walkHiddenGroups = new Set(nearIds);
+      this.forceSceneRebuild = true;
+    }
+
+    if (this.doc.dirty || !this.cachedBatches || this.forceSceneRebuild) {
+      this.forceSceneRebuild = false;
       this.rebuildSceneBuffers();
     }
 
