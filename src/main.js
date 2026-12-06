@@ -4,6 +4,7 @@ import * as math from './math.js';
 import { CADRenderer } from './renderer.js';
 import { ToolManager } from './tools.js';
 import { initStudioUI } from './ui.js';
+import { CyclesPathTracer } from './pathtracer.js';
 
 const { CADDocument } = kernel;
 const { loadTemplate } = arch;
@@ -171,12 +172,22 @@ async function boot() {
     loadTemplate(doc, 'apartment_plan');
   }
 
+  const ptCanvas = document.getElementById('pt-canvas');
   const renderer = new CADRenderer(glCanvas, hudCanvas, doc);
   renderer.zoomExtents();
 
+  const pathTracer = new CyclesPathTracer(ptCanvas, doc, renderer);
+  doc.onChange(() => {
+    pathTracer.triTex = null;
+    pathTracer.reset();
+  });
+
   const tools = new ToolManager(doc, renderer);
-  initStudioUI(doc, renderer, tools);
+  initStudioUI(doc, renderer, tools, pathTracer);
   initLiveAgentBridge(doc, renderer, tools);
+
+  let lastPTKey = '';
+  const samplesLbl = document.getElementById('pt-samples-lbl');
 
   let lastTime = performance.now();
   function frame(now) {
@@ -206,12 +217,27 @@ async function boot() {
       if (tools.walkKeys.has('a') || tools.walkKeys.has('arrowleft')) renderer.camera.eyePos = add3(renderer.camera.eyePos, scale3(right, -speed));
     }
 
-    renderer.render();
+    if (pathTracer.active) {
+      const c = renderer.camera;
+      const s = renderer.sun;
+      const secKey = doc.sectionPlanes.map((sp) => `${sp.active}:${sp.axis}:${sp.offset}:${sp.flipped}`).join('|');
+      const ptKey = `${c.target.x.toFixed(3)},${c.target.y.toFixed(3)},${c.target.z.toFixed(3)},${c.azimuth.toFixed(4)},${c.elevation.toFixed(4)},${c.distance.toFixed(3)},${c.ortho},${c.orthoSize.toFixed(2)},${c.walkMode},${c.eyePos.x.toFixed(3)},${c.eyePos.y.toFixed(3)},${c.eyePos.z.toFixed(3)},${c.yaw.toFixed(4)},${c.pitch.toFixed(4)},${s.hour.toFixed(2)},${s.month},${s.latitude},${secKey}`;
+      if (ptKey !== lastPTKey) {
+        lastPTKey = ptKey;
+        pathTracer.reset();
+      }
+      pathTracer.renderStep();
+      if (samplesLbl) {
+        samplesLbl.textContent = `Sample ${pathTracer.frame} / ${pathTracer.maxSamples}`;
+      }
+    } else {
+      renderer.render();
+    }
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 
-  window.__ARCHSKETCH__ = { doc, renderer, tools, arch, math, kernel, loadTemplate };
+  window.__ARCHSKETCH__ = { doc, renderer, tools, pathTracer, arch, math, kernel, loadTemplate };
 }
 
 window.addEventListener('DOMContentLoaded', boot);

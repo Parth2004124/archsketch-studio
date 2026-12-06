@@ -23,7 +23,7 @@ import { nextId } from './kernel.js';
 import { TOOL_HINTS } from './tools.js';
 import { InbuiltAIAssistant, AI_QUICK_PROMPTS } from './ai_assistant.js';
 
-export function initStudioUI(doc, renderer, tools) {
+export function initStudioUI(doc, renderer, tools, pathTracer = null) {
   const vcbInput = document.getElementById('vcb-input');
   const statusHint = document.getElementById('status-hint');
   const statusCoords = document.getElementById('status-coords');
@@ -154,6 +154,46 @@ export function initStudioUI(doc, renderer, tools) {
   document.getElementById('btn-open-stair-modal').addEventListener('click', () => openModal('modal-stair'));
   document.getElementById('btn-open-roof-modal').addEventListener('click', () => openModal('modal-roof'));
   document.getElementById('btn-open-help').addEventListener('click', () => openModal('modal-help'));
+
+  // ---- Cycles GPU Raytracer Controls ----
+  const ptBtn = document.getElementById('btn-cycles-render');
+  const ptCanvas = document.getElementById('pt-canvas');
+  const ptHudBar = document.getElementById('pt-hud-bar');
+  const setRaytraceActive = (on) => {
+    if (!pathTracer) return;
+    pathTracer.active = on;
+    ptCanvas.style.display = on ? 'block' : 'none';
+    ptHudBar.style.display = on ? 'flex' : 'none';
+    ptBtn.classList.toggle('active', on);
+    if (on) {
+      pathTracer.buildSceneData();
+      pathTracer.reset();
+      statusHint.textContent = 'Cycles GPU Raytracer active — Pause camera to accumulate 256 samples; drag/orbit anytime to re-frame.';
+    } else {
+      statusHint.textContent = TOOL_HINTS[tools.activeTool];
+    }
+  };
+  if (ptBtn && pathTracer) {
+    ptBtn.addEventListener('click', () => setRaytraceActive(!pathTracer.active));
+    document.getElementById('pt-exit').addEventListener('click', () => setRaytraceActive(false));
+    document.getElementById('pt-exposure').addEventListener('input', (e) => { pathTracer.exposure = parseFloat(e.target.value); pathTracer.displayDirty = true; });
+    document.getElementById('pt-sun-int').addEventListener('input', (e) => { pathTracer.sunIntensity = parseFloat(e.target.value); pathTracer.reset(); });
+    document.getElementById('pt-lights').addEventListener('change', (e) => { pathTracer.interiorLights = e.target.checked; pathTracer.reset(); });
+    document.getElementById('pt-denoise').addEventListener('change', (e) => { pathTracer.denoise = e.target.checked; pathTracer.displayDirty = true; });
+    document.getElementById('pt-save-png').addEventListener('click', () => {
+      pathTracer.renderStep(true);
+      ptCanvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${doc.projectName.replace(/[^a-z0-9_-]+/gi, '_')}_cycles_render.png`;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+      }, 'image/png');
+    });
+  }
 
   document.getElementById('btn-build-stair').addEventListener('click', () => {
     doc.pushUndo('Build Staircase');

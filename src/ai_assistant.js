@@ -280,7 +280,16 @@ export class InbuiltAIAssistant {
       return { reply: 'Fitted model to viewport.', undoable: false };
     }
 
-    // 5. Visual Styles
+    // 5. Visual Styles & Cycles Raytracer
+    if (/\b(photoreal|photorealistic|raytrace|ray-?trace|cycles|render photo)\b/.test(lower)) {
+      const btn = document.getElementById('btn-cycles-render');
+      if (/\b(exit|stop|off|close)\b/.test(lower)) {
+        if (btn && btn.classList.contains('active')) btn.click();
+        return { reply: 'Exited **Cycles GPU Raytracer** back to interactive CAD viewport.', undoable: false };
+      }
+      if (btn && !btn.classList.contains('active')) btn.click();
+      return { reply: 'Started **Cycles GPU Raytracer** (progressive GI, soft sun shadows, glass refraction, and ACES Filmic tone mapping).', undoable: false };
+    }
     if (/\b(clay|maquette|white model)\b/.test(lower)) {
       document.querySelector('[data-style-mode="1"]')?.click();
       return { reply: 'Switched style to **Clay Maquette**.', undoable: false };

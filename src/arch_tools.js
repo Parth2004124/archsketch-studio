@@ -79,13 +79,85 @@ export function addPrism(ctx, doc, pts2D, z0, height, materialId, layerId, softS
   }
 }
 
-export function addCylinder(ctx, doc, cx, cy, z0, radius, height, segments = 16, materialId, layerId) {
+export function addCylinder(ctx, doc, cx, cy, z0, radius, height, segments = 20, materialId, layerId) {
   const pts = [];
   for (let i = 0; i < segments; i++) {
     const a = (i / segments) * Math.PI * 2;
     pts.push({ x: cx + Math.cos(a) * radius, y: cy + Math.sin(a) * radius });
   }
   addPrism(ctx, doc, pts, z0, height, materialId, layerId, true);
+}
+
+// Smooth ellipsoid/sphere with soft edges for Blender-smooth normal interpolation
+export function addSphere(ctx, doc, cx, cy, cz, rx, ry, rz, segU = 14, segV = 8, materialId, layerId) {
+  const rings = [];
+  const southId = doc.findOrCreateVertex(ctx, v3(cx, cy, cz - rz));
+  const northId = doc.findOrCreateVertex(ctx, v3(cx, cy, cz + rz));
+  for (let iv = 1; iv < segV; iv++) {
+    const phi = -Math.PI * 0.5 + (iv / segV) * Math.PI;
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const ring = [];
+    for (let iu = 0; iu < segU; iu++) {
+      const th = (iu / segU) * Math.PI * 2;
+      ring.push(doc.findOrCreateVertex(ctx, v3(
+        cx + Math.cos(th) * cp * rx,
+        cy + Math.sin(th) * cp * ry,
+        cz + sp * rz
+      )));
+    }
+    rings.push(ring);
+  }
+  const markSoft = (ids) => {
+    for (let i = 0; i < ids.length; i++) {
+      const e = doc.findEdge(ctx, ids[i], ids[(i + 1) % ids.length]);
+      if (e) e.soft = true;
+    }
+  };
+  // Bottom cap
+  const r0 = rings[0];
+  for (let iu = 0; iu < segU; iu++) {
+    const j = (iu + 1) % segU;
+    const tri = [southId, r0[j], r0[iu]];
+    doc.createRawFace(ctx, tri, materialId, layerId);
+    markSoft(tri);
+  }
+  // Middle quads
+  for (let ir = 0; ir < rings.length - 1; ir++) {
+    const a = rings[ir], b = rings[ir + 1];
+    for (let iu = 0; iu < segU; iu++) {
+      const j = (iu + 1) % segU;
+      const quad = [a[iu], a[j], b[j], b[iu]];
+      doc.createRawFace(ctx, quad, materialId, layerId);
+      markSoft(quad);
+    }
+  }
+  // Top cap
+  const rTop = rings[rings.length - 1];
+  for (let iu = 0; iu < segU; iu++) {
+    const j = (iu + 1) % segU;
+    const tri = [rTop[iu], rTop[j], northId];
+    doc.createRawFace(ctx, tri, materialId, layerId);
+    markSoft(tri);
+  }
+}
+
+// Chamfered/beveled box for realistic specular edge highlights
+export function addBeveledBox(ctx, doc, cx, cy, cz, sx, sy, sz, bevel = 0.025, materialId, layerId, rotZ = 0) {
+  const b = Math.min(bevel, sx * 0.25, sy * 0.25, sz * 0.25);
+  if (b < 0.004) {
+    addBox(ctx, doc, cx, cy, cz, sx, sy, sz, materialId, layerId, rotZ);
+    return;
+  }
+  const hx = sx * 0.5, hy = sy * 0.5;
+  const c = Math.cos(rotZ), s = Math.sin(rotZ);
+  const rotPt = (lx, ly) => ({ x: cx + lx * c - ly * s, y: cy + lx * s + ly * c });
+  const corners = [
+    rotPt(-hx + b, -hy), rotPt(hx - b, -hy),
+    rotPt(hx, -hy + b),  rotPt(hx, hy - b),
+    rotPt(hx - b, hy),   rotPt(-hx + b, hy),
+    rotPt(-hx, hy - b),  rotPt(-hx, -hy + b),
+  ];
+  addPrism(ctx, doc, corners, cz, sz, materialId, layerId, true);
 }
 
 // Helper to wrap builder into a Group placed at (x, y, z) with rotation rotZ
@@ -537,21 +609,18 @@ export function buildColumnComponent(doc, origin, variant = 'round') {
   }, mat4Translation(origin.x, origin.y, origin.z));
 }
 
-// Architectural Scale Silhouette Figure (1.75m tall!)
+// Architectural Scale Silhouette Figure (1.75m tall, smooth sculpted!)
 export function buildScalePersonGroup(doc, origin, rotZ = 0) {
   const layerId = 'layer_entourage';
   const mat = mat4Mul(mat4Translation(origin.x, origin.y, origin.z), mat4RotationAxis({ x: 0, y: 0, z: 1 }, rotZ));
   return createComponentGroup(doc, 'Scale Figure (1.75m)', layerId, (ctx) => {
-    // Legs
-    addBox(ctx, doc, -0.09, 0, 0, 0.11, 0.13, 0.86, 'scale_fig', layerId);
-    addBox(ctx, doc, 0.09, 0, 0, 0.11, 0.13, 0.86, 'scale_fig', layerId);
-    // Torso
-    addBox(ctx, doc, 0, 0, 0.86, 0.36, 0.18, 0.62, 'scale_fig', layerId);
-    // Arms
-    addBox(ctx, doc, -0.23, 0, 0.94, 0.08, 0.11, 0.52, 'scale_fig', layerId);
-    addBox(ctx, doc, 0.23, 0, 0.94, 0.08, 0.11, 0.52, 'scale_fig', layerId);
-    // Head
-    addCylinder(ctx, doc, 0, 0, 1.52, 0.10, 0.22, 10, 'scale_fig', layerId);
+    addCylinder(ctx, doc, -0.085, 0, 0, 0.062, 0.85, 12, 'scale_fig', layerId);
+    addCylinder(ctx, doc, 0.085, 0, 0, 0.062, 0.85, 12, 'scale_fig', layerId);
+    addBeveledBox(ctx, doc, 0, 0, 0.85, 0.34, 0.17, 0.62, 0.04, 'scale_fig', layerId);
+    addCylinder(ctx, doc, -0.21, 0, 0.92, 0.045, 0.52, 10, 'scale_fig', layerId);
+    addCylinder(ctx, doc, 0.21, 0, 0.92, 0.045, 0.52, 10, 'scale_fig', layerId);
+    addCylinder(ctx, doc, 0, 0, 1.47, 0.045, 0.08, 10, 'scale_fig', layerId);
+    addSphere(ctx, doc, 0, 0, 1.63, 0.095, 0.105, 0.115, 12, 8, 'scale_fig', layerId);
   }, mat);
 }
 
@@ -559,15 +628,15 @@ export function buildTreeGroup(doc, origin, variant = 'canopy') {
   const layerId = 'layer_site';
   return createComponentGroup(doc, `Tree (${variant})`, layerId, (ctx) => {
     if (variant === 'cypress') {
-      addCylinder(ctx, doc, 0, 0, 0, 0.12, 1.4, 8, 'cedar', layerId);
-      addCylinder(ctx, doc, 0, 0, 1.2, 0.55, 2.2, 10, 'foliage', layerId);
-      addCylinder(ctx, doc, 0, 0, 3.4, 0.38, 1.8, 10, 'foliage', layerId);
-      addCylinder(ctx, doc, 0, 0, 5.0, 0.18, 1.2, 8, 'foliage', layerId);
+      addCylinder(ctx, doc, 0, 0, 0, 0.12, 1.4, 12, 'cedar', layerId);
+      addSphere(ctx, doc, 0, 0, 3.3, 0.58, 0.58, 2.2, 14, 10, 'foliage', layerId);
+      addSphere(ctx, doc, 0.05, 0.05, 4.9, 0.32, 0.32, 1.1, 12, 8, 'foliage', layerId);
     } else {
-      addCylinder(ctx, doc, 0, 0, 0, 0.16, 2.2, 8, 'cedar', layerId);
-      addCylinder(ctx, doc, 0, 0, 2.0, 1.45, 1.6, 12, 'foliage', layerId);
-      addCylinder(ctx, doc, 0.4, 0.3, 2.8, 1.05, 1.3, 10, 'foliage', layerId);
-      addCylinder(ctx, doc, -0.45, -0.2, 2.6, 0.95, 1.2, 10, 'foliage', layerId);
+      addCylinder(ctx, doc, 0, 0, 0, 0.16, 2.3, 12, 'cedar', layerId);
+      addSphere(ctx, doc, 0, 0, 3.0, 1.45, 1.45, 1.15, 14, 10, 'foliage', layerId);
+      addSphere(ctx, doc, 0.65, 0.45, 3.4, 0.95, 0.95, 0.85, 12, 8, 'foliage', layerId);
+      addSphere(ctx, doc, -0.60, -0.35, 3.2, 0.92, 0.92, 0.80, 12, 8, 'foliage', layerId);
+      addSphere(ctx, doc, -0.25, 0.55, 3.6, 0.82, 0.82, 0.72, 12, 8, 'foliage', layerId);
     }
   }, mat4Translation(origin.x, origin.y, origin.z));
 }
@@ -577,42 +646,47 @@ export function buildFurnitureGroup(doc, origin, rotZ = 0, variant = 'sofa') {
   const mat = mat4Mul(mat4Translation(origin.x, origin.y, origin.z), mat4RotationAxis({ x: 0, y: 0, z: 1 }, rotZ));
   if (variant === 'sofa') {
     return createComponentGroup(doc, 'Modern L-Sofa', layerId, (ctx) => {
-      addBox(ctx, doc, 0, 0, 0.08, 2.4, 0.95, 0.32, 'limestone', layerId);
-      addBox(ctx, doc, -0.72, 0.85, 0.08, 0.96, 0.85, 0.32, 'limestone', layerId);
-      addBox(ctx, doc, 0, -0.38, 0.40, 2.4, 0.18, 0.36, 'limestone', layerId);
-      addBox(ctx, doc, 1.11, 0, 0.40, 0.18, 0.95, 0.24, 'limestone', layerId);
-      addBox(ctx, doc, -1.11, 0.40, 0.40, 0.18, 1.75, 0.24, 'limestone', layerId);
+      for (const lx of [-1.1, 1.1]) for (const ly of [-0.4, 0.4]) {
+        addCylinder(ctx, doc, lx, ly, 0, 0.025, 0.10, 10, 'steel', layerId);
+      }
+      addBeveledBox(ctx, doc, 0, 0, 0.10, 2.4, 0.95, 0.30, 0.04, 'sofa_taupe', layerId);
+      addBeveledBox(ctx, doc, -0.72, 0.85, 0.10, 0.96, 0.85, 0.30, 0.04, 'sofa_taupe', layerId);
+      addBeveledBox(ctx, doc, 0, -0.38, 0.40, 2.4, 0.20, 0.36, 0.04, 'sofa_taupe', layerId);
+      addBeveledBox(ctx, doc, 1.11, 0, 0.40, 0.18, 0.95, 0.24, 0.03, 'sofa_taupe', layerId);
+      addBeveledBox(ctx, doc, -1.11, 0.40, 0.40, 0.18, 1.75, 0.24, 0.03, 'sofa_taupe', layerId);
+      // Throw pillows
+      addSphere(ctx, doc, -0.82, -0.18, 0.52, 0.18, 0.09, 0.17, 10, 6, 'plaster', layerId);
+      addSphere(ctx, doc, 0.82, -0.18, 0.52, 0.18, 0.09, 0.17, 10, 6, 'kitchen_sage', layerId);
     }, mat);
   }
   if (variant === 'dining') {
     return createComponentGroup(doc, 'Dining Table Set', layerId, (ctx) => {
-      // Table
-      addBox(ctx, doc, 0, 0, 0.71, 2.2, 1.0, 0.05, 'oak', layerId);
+      addBeveledBox(ctx, doc, 0, 0, 0.71, 2.2, 1.0, 0.05, 0.018, 'oak', layerId);
       for (const lx of [-0.95, 0.95]) for (const ly of [-0.4, 0.4]) {
-        addBox(ctx, doc, lx, ly, 0, 0.06, 0.06, 0.71, 'steel', layerId);
+        addCylinder(ctx, doc, lx, ly, 0, 0.028, 0.71, 10, 'steel', layerId);
       }
-      // 4 Chairs
       for (const cx of [-0.55, 0.55]) {
-        addBox(ctx, doc, cx, -0.75, 0.42, 0.46, 0.44, 0.04, 'oak', layerId);
-        addBox(ctx, doc, cx, -0.95, 0.46, 0.46, 0.04, 0.38, 'oak', layerId);
-        addBox(ctx, doc, cx, 0.75, 0.42, 0.46, 0.44, 0.04, 'oak', layerId);
-        addBox(ctx, doc, cx, 0.95, 0.46, 0.46, 0.04, 0.38, 'oak', layerId);
+        addBeveledBox(ctx, doc, cx, -0.75, 0.42, 0.46, 0.44, 0.04, 0.015, 'oak', layerId);
+        addBeveledBox(ctx, doc, cx, -0.95, 0.46, 0.46, 0.04, 0.38, 0.012, 'oak', layerId);
+        addBeveledBox(ctx, doc, cx, 0.75, 0.42, 0.46, 0.44, 0.04, 0.015, 'oak', layerId);
+        addBeveledBox(ctx, doc, cx, 0.95, 0.46, 0.46, 0.04, 0.38, 0.012, 'oak', layerId);
       }
     }, mat);
   }
   if (variant === 'bed') {
     return createComponentGroup(doc, 'Queen Bed', layerId, (ctx) => {
-      addBox(ctx, doc, 0, 0, 0.12, 1.7, 2.1, 0.22, 'oak', layerId);
-      addBox(ctx, doc, 0, 0.04, 0.34, 1.56, 1.98, 0.24, 'plaster', layerId);
-      addBox(ctx, doc, 0, -0.98, 0.12, 1.8, 0.12, 0.95, 'cedar', layerId);
+      addBeveledBox(ctx, doc, 0, 0, 0.12, 1.7, 2.1, 0.22, 0.03, 'walnut', layerId);
+      addBeveledBox(ctx, doc, 0, 0.04, 0.34, 1.56, 1.98, 0.24, 0.04, 'plaster', layerId);
+      addBeveledBox(ctx, doc, 0, -0.98, 0.12, 1.8, 0.12, 0.95, 0.03, 'cedar', layerId);
+      addSphere(ctx, doc, -0.38, -0.74, 0.62, 0.28, 0.16, 0.09, 10, 6, 'limestone', layerId);
+      addSphere(ctx, doc, 0.38, -0.74, 0.62, 0.28, 0.16, 0.09, 10, 6, 'limestone', layerId);
     }, mat);
   }
-  // Minimalist Car
   return createComponentGroup(doc, 'Architectural Car', layerId, (ctx) => {
-    addBox(ctx, doc, 0, 0, 0.22, 4.4, 1.85, 0.58, 'aluminum', layerId);
-    addBox(ctx, doc, -0.2, 0, 0.80, 2.2, 1.60, 0.52, 'glass_dark', layerId);
+    addBeveledBox(ctx, doc, 0, 0, 0.22, 4.4, 1.85, 0.58, 0.08, 'aluminum', layerId);
+    addBeveledBox(ctx, doc, -0.2, 0, 0.80, 2.2, 1.60, 0.52, 0.08, 'glass_dark', layerId);
     for (const wx of [-1.35, 1.35]) for (const wy of [-0.88, 0.88]) {
-      addBox(ctx, doc, wx, wy, 0, 0.62, 0.20, 0.62, 'steel', layerId);
+      addCylinder(ctx, doc, wx, wy, 0, 0.31, 0.22, 16, 'steel', layerId);
     }
   }, mat);
 }
@@ -769,72 +843,83 @@ export function buildApartmentFromPlan(doc) {
   doorOpening(902, 732, 1009, 744, 0.55, 'walnut'); // Main Entry Door
   rectBox(root, 882, 744, 914, 845, 0, Z0 + WH, 'limestone', 'layer_walls_1'); // South Pier
 
-  // ---- 3. INTERIOR FURNITURE, KITCHEN & BATH FIXTURES ----
+  const bevBox = (ctx, x1, y1, x2, y2, zBot, h, mat, layer, bev = 0.025) => {
+    const wx1 = pxW(Math.min(x1, x2)), wx2 = pxW(Math.max(x1, x2));
+    const wy1 = pyW(Math.max(y1, y2)), wy2 = pyW(Math.min(y1, y2));
+    const sx = wx2 - wx1, sy = wy2 - wy1;
+    if (sx < 0.005 || sy < 0.005 || h < 0.005) return;
+    addBeveledBox(ctx, doc, (wx1 + wx2) * 0.5, (wy1 + wy2) * 0.5, zBot, sx, sy, h, bev, mat, layer, 0);
+  };
+
   // Master Bedroom (NW) Furniture
   createComponentGroup(doc, 'Master Bedroom Furniture', 'layer_entourage', (c) => {
-    // Double Bed (East side, pillows at North)
-    rectBox(c, 238, 60, 336, 248, Z0, 0.24, 'walnut', 'layer_entourage');
-    rectBox(c, 242, 64, 332, 244, Z0 + 0.24, 0.22, 'plaster', 'layer_entourage');
-    rectBox(c, 238, 56, 336, 64, Z0, 0.92, 'walnut', 'layer_entourage'); // Headboard
-    rectBox(c, 248, 68, 284, 92, Z0 + 0.46, 0.10, 'limestone', 'layer_entourage'); // Pillow L
-    rectBox(c, 290, 68, 326, 92, Z0 + 0.46, 0.10, 'limestone', 'layer_entourage'); // Pillow R
-    // North & West Desks / Cabinets
-    rectBox(c, 36, 18, 212, 62, Z0, 0.75, 'oak', 'layer_entourage');
-    rectBox(c, 36, 72, 76, 360, Z0, 0.75, 'oak', 'layer_entourage');
-    rectBox(c, 215, 18, 338, 52, Z0, 2.10, 'plaster', 'layer_entourage'); // North closet
+    bevBox(c, 238, 60, 336, 248, Z0, 0.24, 'walnut', 'layer_entourage', 0.02);
+    bevBox(c, 242, 64, 332, 244, Z0 + 0.24, 0.22, 'plaster', 'layer_entourage', 0.035);
+    bevBox(c, 238, 56, 336, 64, Z0, 0.92, 'walnut', 'layer_entourage', 0.02);
+    addSphere(c, doc, pxW(266), pyW(82), Z0 + 0.50, 0.18, 0.12, 0.065, 10, 6, 'limestone', 'layer_entourage');
+    addSphere(c, doc, pxW(308), pyW(82), Z0 + 0.50, 0.18, 0.12, 0.065, 10, 6, 'limestone', 'layer_entourage');
+    bevBox(c, 36, 18, 212, 62, Z0, 0.75, 'oak', 'layer_entourage', 0.015);
+    bevBox(c, 36, 72, 76, 360, Z0, 0.75, 'oak', 'layer_entourage', 0.015);
+    bevBox(c, 215, 18, 338, 52, Z0, 2.10, 'plaster', 'layer_entourage', 0.015);
+    // Warm bedside lamp
+    addCylinder(c, doc, pxW(222), pyW(72), Z0 + 0.75, 0.06, 0.16, 12, 'steel', 'layer_entourage');
+    addCylinder(c, doc, pxW(222), pyW(72), Z0 + 0.91, 0.11, 0.16, 14, 'lamp_warm', 'layer_entourage');
   });
 
-  // Kitchen (Central) Sage Counters, Sink, Cooktop & Pink Refrigerator
+  // Kitchen (Central) Sage Counters, Sink, Faucet, Cooktop & Pink Refrigerator
   createComponentGroup(doc, 'Kitchen Cabinetry & Appliances', 'layer_entourage', (c) => {
-    // L-Counter Base (Sage Green)
-    rectBox(c, 358, 158, 672, 224, Z0, 0.88, 'kitchen_sage', 'layer_entourage');
-    rectBox(c, 358, 224, 418, 365, Z0, 0.88, 'kitchen_sage', 'layer_entourage');
-    // Cooktop / Stove unit
-    rectBox(c, 472, 165, 550, 218, Z0 + 0.88, 0.04, 'steel', 'layer_entourage');
-    // Kitchen Sink on West counter leg
-    rectBox(c, 366, 265, 408, 325, Z0 + 0.88, 0.04, 'steel', 'layer_entourage');
-    // Island Counter + Base
-    rectBox(c, 496, 368, 588, 430, Z0, 0.90, 'slate', 'layer_entourage');
-    // Pink/Rose Refrigerator!
-    rectBox(c, 590, 368, 662, 428, Z0, 2.02, 'fridge_rose', 'layer_entourage');
+    bevBox(c, 358, 158, 672, 224, Z0, 0.88, 'kitchen_sage', 'layer_entourage', 0.015);
+    bevBox(c, 358, 224, 418, 365, Z0, 0.88, 'kitchen_sage', 'layer_entourage', 0.015);
+    bevBox(c, 472, 165, 550, 218, Z0 + 0.88, 0.03, 'steel', 'layer_entourage', 0.008);
+    // Induction burners
+    for (const bx of [488, 511, 534]) {
+      addCylinder(c, doc, pxW(bx), pyW(192), Z0 + 0.91, 0.09, 0.01, 14, 'steel', 'layer_entourage');
+    }
+    bevBox(c, 366, 265, 408, 325, Z0 + 0.88, 0.03, 'aluminum', 'layer_entourage', 0.008);
+    addCylinder(c, doc, pxW(372), pyW(295), Z0 + 0.91, 0.015, 0.24, 10, 'aluminum', 'layer_entourage');
+    bevBox(c, 496, 368, 588, 430, Z0, 0.90, 'slate', 'layer_entourage', 0.02);
+    bevBox(c, 590, 368, 662, 428, Z0, 2.02, 'fridge_rose', 'layer_entourage', 0.025);
   });
 
   // SW Bedroom 2 Furniture (Bed, Wardrobe, Storage)
   createComponentGroup(doc, 'Bedroom 2 Furniture', 'layer_entourage', (c) => {
-    // Double Bed (pillows at South wall)
-    rectBox(c, 252, 622, 412, 838, Z0, 0.24, 'oak', 'layer_entourage');
-    rectBox(c, 256, 626, 408, 834, Z0 + 0.24, 0.22, 'plaster', 'layer_entourage');
-    rectBox(c, 252, 834, 412, 844, Z0, 0.92, 'walnut', 'layer_entourage'); // Headboard
-    rectBox(c, 262, 800, 324, 830, Z0 + 0.46, 0.10, 'limestone', 'layer_entourage');
-    rectBox(c, 338, 800, 400, 830, Z0 + 0.46, 0.10, 'limestone', 'layer_entourage');
-    // Tall Wardrobe on East wall
-    rectBox(c, 464, 608, 514, 842, Z0, 2.25, 'oak', 'layer_entourage');
-    // West wall cabinetry
-    rectBox(c, 164, 560, 212, 842, Z0, 0.78, 'oak', 'layer_entourage');
+    bevBox(c, 252, 622, 412, 838, Z0, 0.24, 'oak', 'layer_entourage', 0.02);
+    bevBox(c, 256, 626, 408, 834, Z0 + 0.24, 0.22, 'plaster', 'layer_entourage', 0.035);
+    bevBox(c, 252, 834, 412, 844, Z0, 0.92, 'walnut', 'layer_entourage', 0.02);
+    addSphere(c, doc, pxW(293), pyW(815), Z0 + 0.50, 0.22, 0.14, 0.07, 10, 6, 'limestone', 'layer_entourage');
+    addSphere(c, doc, pxW(369), pyW(815), Z0 + 0.50, 0.22, 0.14, 0.07, 10, 6, 'limestone', 'layer_entourage');
+    bevBox(c, 464, 608, 514, 842, Z0, 2.25, 'oak', 'layer_entourage', 0.015);
+    bevBox(c, 164, 560, 212, 842, Z0, 0.78, 'oak', 'layer_entourage', 0.015);
   });
 
-  // Bathroom Fixtures (Toilets & Vanities)
+  // Bathroom Fixtures (Smooth Rounded Ceramic Toilets & Vanities)
   createComponentGroup(doc, 'Bathroom Fixtures', 'layer_entourage', (c) => {
-    // West half-bath toilet
-    rectBox(c, 84, 456, 134, 496, Z0, 0.42, 'plaster', 'layer_entourage');
-    rectBox(c, 80, 456, 94, 496, Z0 + 0.42, 0.36, 'plaster', 'layer_entourage');
-    // Hallway sink vanity outside SW bedroom
-    rectBox(c, 254, 534, 316, 564, Z0, 0.82, 'limestone', 'layer_entourage');
-    // Ensuite toilet
-    rectBox(c, 578, 692, 616, 742, Z0, 0.42, 'plaster', 'layer_entourage');
-    rectBox(c, 578, 728, 616, 746, Z0 + 0.42, 0.36, 'plaster', 'layer_entourage');
+    addCylinder(c, doc, pxW(112), pyW(476), Z0, 0.19, 0.41, 16, 'plaster', 'layer_entourage');
+    bevBox(c, 80, 456, 98, 496, Z0 + 0.41, 0.36, 'plaster', 'layer_entourage', 0.02);
+    bevBox(c, 254, 534, 316, 564, Z0, 0.82, 'limestone', 'layer_entourage', 0.02);
+    addCylinder(c, doc, pxW(597), pyW(712), Z0, 0.19, 0.41, 16, 'plaster', 'layer_entourage');
+    bevBox(c, 578, 728, 616, 746, Z0 + 0.41, 0.36, 'plaster', 'layer_entourage', 0.02);
   });
 
-  // Living Room Furniture (L-Shaped Taupe Sofa & Dark Walnut Table)
+  // Living Room Furniture (Sculpted L-Sofa, Walnut Desk, Throw Pillows & Warm Floor Lamp)
   createComponentGroup(doc, 'Living Room Furniture', 'layer_entourage', (c) => {
-    // Dark Walnut Dining / Study Desk
-    rectBox(c, 690, 248, 804, 338, Z0, 0.75, 'walnut', 'layer_entourage');
-    // L-Shaped Taupe Sofa in SW corner
-    rectBox(c, 688, 545, 746, 728, Z0, 0.44, 'sofa_taupe', 'layer_entourage'); // Chaise
-    rectBox(c, 746, 668, 898, 728, Z0, 0.44, 'sofa_taupe', 'layer_entourage'); // Main seat
-    rectBox(c, 688, 714, 898, 728, Z0 + 0.44, 0.34, 'sofa_taupe', 'layer_entourage'); // Backrest
-    rectBox(c, 688, 545, 702, 714, Z0 + 0.44, 0.34, 'sofa_taupe', 'layer_entourage'); // Side arm
-    rectBox(c, 892, 668, 904, 728, Z0, 0.62, 'walnut', 'layer_entourage'); // End table accent
+    // Desk top + slender steel legs
+    bevBox(c, 690, 248, 804, 338, Z0 + 0.70, 0.05, 'walnut', 'layer_entourage', 0.015);
+    for (const lx of [696, 798]) for (const ly of [254, 332]) {
+      addCylinder(c, doc, pxW(lx), pyW(ly), Z0, 0.022, 0.70, 10, 'steel', 'layer_entourage');
+    }
+    // L-Shaped Taupe Sofa with beveled plush cushions
+    bevBox(c, 688, 545, 746, 728, Z0, 0.44, 'sofa_taupe', 'layer_entourage', 0.04);
+    bevBox(c, 746, 668, 898, 728, Z0, 0.44, 'sofa_taupe', 'layer_entourage', 0.04);
+    bevBox(c, 688, 714, 898, 728, Z0 + 0.44, 0.34, 'sofa_taupe', 'layer_entourage', 0.035);
+    bevBox(c, 688, 545, 702, 714, Z0 + 0.44, 0.34, 'sofa_taupe', 'layer_entourage', 0.035);
+    addSphere(c, doc, pxW(716), pyW(695), Z0 + 0.56, 0.18, 0.18, 0.14, 10, 6, 'plaster', 'layer_entourage');
+    addSphere(c, doc, pxW(865), pyW(695), Z0 + 0.56, 0.18, 0.12, 0.16, 10, 6, 'kitchen_sage', 'layer_entourage');
+    // End table + Warm Floor Lamp
+    bevBox(c, 892, 668, 904, 728, Z0, 0.62, 'walnut', 'layer_entourage', 0.015);
+    addCylinder(c, doc, pxW(710), pyW(520), Z0, 0.14, 0.03, 14, 'steel', 'layer_entourage');
+    addCylinder(c, doc, pxW(710), pyW(520), Z0 + 0.03, 0.018, 1.55, 10, 'steel', 'layer_entourage');
+    addSphere(c, doc, pxW(710), pyW(520), Z0 + 1.65, 0.16, 0.16, 0.14, 12, 8, 'lamp_warm', 'layer_entourage');
   });
 
   // Scale Figure on Balcony & Living Room

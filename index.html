@@ -54,6 +54,7 @@
         <div class="bar-sep"></div>
         <button id="btn-open-stair-modal" class="top-btn primary">+ Stair</button>
         <button id="btn-open-roof-modal" class="top-btn primary">+ Roof</button>
+        <button id="btn-cycles-render" class="top-btn" style="background:#0f172a;color:#fff;font-weight:600;" title="Toggle Blender-Style GPU Raytraced Photorealistic Render">Cycles Render</button>
         <button id="btn-toggle-ai" class="top-btn active" title="Toggle Inbuilt AI Architect (/)">AI Architect</button>
         <button id="btn-open-help" class="top-btn" title="Keyboard Shortcuts">?</button>
       </div>
@@ -178,8 +179,19 @@
       <!-- CENTER 3D VIEWPORT -->
       <main id="viewport-wrap">
         <canvas id="gl-canvas"></canvas>
+        <canvas id="pt-canvas" style="display:none;pointer-events:none;"></canvas>
         <canvas id="hud-canvas" tabindex="0"></canvas>
         <div id="context-breadcrumb"><span class="crumb active">Model Root</span></div>
+        <div id="pt-hud-bar" class="pt-hud-bar" style="display:none;">
+          <span class="pt-title">Cycles GPU Raytracer</span>
+          <span id="pt-samples-lbl" class="mono-val">Sample 0 / 256</span>
+          <label>Exp <input id="pt-exposure" type="range" min="0.4" max="2.5" step="0.05" value="1.15" style="width:65px;" /></label>
+          <label>Sun <input id="pt-sun-int" type="range" min="0.2" max="3.0" step="0.05" value="1.35" style="width:65px;" /></label>
+          <label><input id="pt-lights" type="checkbox" checked /> Interior Lights</label>
+          <label><input id="pt-denoise" type="checkbox" checked /> Denoise</label>
+          <button id="pt-save-png" class="top-btn primary">Save Photo</button>
+          <button id="pt-exit" class="mini-btn">Exit</button>
+        </div>
 
         <!-- INBUILT AI ARCHITECT ASSISTANT -->
         <section id="ai-assistant-panel" class="ai-panel">
