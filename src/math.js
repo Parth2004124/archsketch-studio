@@ -676,3 +676,20 @@ export function computeFaceFitUVs(pts3D, normal) {
   }));
 }
 
+
+// World-axis box projection UVs (continuous across curved/faceted surfaces).
+// Used for fabric patterns that must line up across many small faces.
+// Tile size is mat.scale metres; optional mat.uvOffsetU / mat.uvOffsetV shift the pattern (metres).
+export function computeWorldProjUVs(worldPts, n, mat) {
+  const s = mat.scale || 1;
+  const ou = mat.uvOffsetU || 0;
+  const ov = mat.uvOffsetV || 0;
+  const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+  return worldPts.map((p) => {
+    if (az >= ax && az >= ay) return { x: (p.x + ou) / s, y: (p.y + ov) / s };
+    if (ax >= ay) return { x: (p.y + ou) / s, y: (-p.z + ov) / s };
+    return { x: (p.x + ou) / s, y: (-p.z + ov) / s };
+  });
+}
+
+export const WORLD_PROJ_TEXTYPES = new Set(['chevron', 'slub']);
