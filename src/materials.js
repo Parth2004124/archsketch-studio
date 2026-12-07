@@ -274,6 +274,28 @@ export function resizeImageFileToDataUrl(file, maxDim = 512) {
   });
 }
 
+// Tileable smooth value-noise layer: a coarse random grid drawn 3x3 and upscaled
+// with bilinear smoothing, then cropped, so the result wraps seamlessly.
+function softNoiseLayer(ctx, size, cells, amp, rng, light = '255,255,255', dark = '0,0,0') {
+  const small = document.createElement('canvas');
+  small.width = cells * 3; small.height = cells * 3;
+  const sc = small.getContext('2d');
+  const vals = [];
+  for (let i = 0; i < cells * cells; i++) vals.push(rng() * 2 - 1);
+  for (let y = 0; y < cells * 3; y++) {
+    for (let x = 0; x < cells * 3; x++) {
+      const v = vals[(y % cells) * cells + (x % cells)];
+      sc.fillStyle = v >= 0 ? `rgba(${light},${(v * amp).toFixed(4)})` : `rgba(${dark},${(-v * amp).toFixed(4)})`;
+      sc.fillRect(x, y, 1, 1);
+    }
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, -size, -size, size * 3, size * 3);
+  ctx.restore();
+}
+
 export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = null) {
   if ((mat.texType === 'photo' || mat.photoDataUrl) && mat.photoDataUrl) {
     const photoCanvas = cachePhotoDataUrl(mat.photoDataUrl, size, onPhotoReady);
@@ -325,6 +347,28 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     ctx.fillStyle = 'rgba(0,0,0,0.024)';
     for (let x = step; x < size; x += step * 2) ctx.fillRect(x, 0, 1.2, size);
     applyFastGrain(ctx, size, seed + 5, 5, 1);
+  } else if (type === 'paint') {
+    // Matte emulsion on plastered wall, mapped in world metres (scale = metres
+    // per tile): broad, very soft tonal drift; roller orange-peel stipple; faint
+    // vertical roller laps; fine pigment grain. Kept low-contrast so walls read
+    // as clean paint rather than stained plaster.
+    softNoiseLayer(ctx, size, 4, 0.035, rng, '255,252,245', '60,50,40');
+    softNoiseLayer(ctx, size, 16, 0.025, rng);
+    for (let i = 0; i < 7; i++) {
+      const x = rng() * size;
+      const w = size * (0.07 + rng() * 0.08);
+      const g = ctx.createLinearGradient(x, 0, x + w, 0);
+      const a = 0.010 + rng() * 0.012;
+      const tint = rng() > 0.5 ? '255,255,255' : '50,45,40';
+      g.addColorStop(0, `rgba(${tint},0)`);
+      g.addColorStop(0.5, `rgba(${tint},${a})`);
+      g.addColorStop(1, `rgba(${tint},0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(x, 0, w, size);
+      if (x + w > size) ctx.fillRect(x - size, 0, w, size);
+    }
+    softNoiseLayer(ctx, size, 128, 0.045, rng);
+    applyFastGrain(ctx, size, seed + 3, 4, 1);
   } else if (type === 'slub') {
     // Slub-weave upholstery cover: short, uneven horizontal dashes of lighter and
     // darker yarn over the base colour (tileable: dashes wrap across the edge).
@@ -505,6 +549,59 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     grad.addColorStop(1, 'rgba(180,220,245,0.06)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
+  } else if (type === 'polished_tile') {
+    // Glossy vitrified floor tile: 2 x 2 tiles per texture tile (scale = metres
+    // per texture tile). Ivory ground with soft beige cloud veining and thin dark
+    // grout; each tile gets a slightly different shade.
+    softNoiseLayer(ctx, size, 6, 0.05, rng, '255,250,238', '150,130,100');
+    softNoiseLayer(ctx, size, 24, 0.035, rng, '255,252,245', '170,150,120');
+    for (let i = 0; i < 60; i++) {
+      ctx.strokeStyle = `rgba(185,165,135,${(0.04 + rng() * 0.07).toFixed(3)})`;
+      ctx.lineWidth = 0.6 + rng() * 1.8;
+      let x = rng() * size, y = rng() * size;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let k = 0; k < 6; k++) { const nx = x + (rng() - 0.5) * 70, ny = y + (rng() - 0.5) * 70; ctx.quadraticCurveTo(x + (rng() - 0.5) * 40, y + (rng() - 0.5) * 40, nx, ny); x = nx; y = ny; }
+      ctx.stroke();
+    }
+    const half = size / 2;
+    for (let ty = 0; ty < 2; ty++) for (let tx = 0; tx < 2; tx++) {
+      ctx.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${(rng() * 0.05).toFixed(3)})` : `rgba(120,100,80,${(rng() * 0.04).toFixed(3)})`;
+      ctx.fillRect(tx * half, ty * half, half, half);
+    }
+    applyFastGrain(ctx, size, seed + 11, 3, 1);
+    ctx.fillStyle = 'rgba(70,62,55,0.75)';
+    ctx.fillRect(0, 0, size, 1.5); ctx.fillRect(0, half - 0.75, size, 1.5);
+    ctx.fillRect(0, 0, 1.5, size); ctx.fillRect(half - 0.75, 0, 1.5, size);
+  } else if (type === 'turf') {
+    // Artificial grass: dense short blades in mixed greens with pale tips.
+    const shades = ['30,72,24', '40,88,28', '52,104,34', '24,58,20', '66,120,44', '96,140,70'];
+    for (let i = 0; i < size * size / 9; i++) {
+      const x = rng() * size, y = rng() * size;
+      const len = 3 + rng() * 7, a = -Math.PI / 2 + (rng() - 0.5) * 1.6;
+      ctx.strokeStyle = `rgba(${shades[Math.floor(rng() * shades.length)]},${(0.55 + rng() * 0.45).toFixed(2)})`;
+      ctx.lineWidth = 0.8 + rng() * 0.8;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
+    }
+    softNoiseLayer(ctx, size, 8, 0.08, rng, '200,230,150', '10,40,10');
+  } else if (type === 'quilt') {
+    // Quilted cover: stitched horizontal bands of zigzags, diamonds, wavy
+    // lines and chevrons, lighter thread over the base colour.
+    const base = hexToRgbNorm(mat.color || '#dcb6b8').map((v) => Math.round(v * 255));
+    const hi = base.map((v) => Math.round(v + (255 - v) * 0.55));
+    const lo = base.map((v) => Math.round(v * 0.86));
+    const bh = size / 8;
+    for (let b = 0; b < 8; b++) {
+      const y = b * bh, t = b % 4;
+      ctx.strokeStyle = `rgb(${lo.join(',')})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, y + 1); ctx.lineTo(size, y + 1); ctx.stroke();
+      ctx.strokeStyle = `rgb(${hi.join(',')})`; ctx.lineWidth = 2.4; ctx.beginPath();
+      if (t === 0) { ctx.moveTo(0, y + bh * 0.75); for (let i = 0; i <= 16; i++) ctx.lineTo(i * size / 16, y + (i % 2 ? bh * 0.25 : bh * 0.75)); }
+      else if (t === 1) { for (let i = 0; i < 16; i++) { const xx = i * size / 16, w = size / 16; ctx.moveTo(xx, y + bh / 2); ctx.lineTo(xx + w / 2, y + bh * 0.2); ctx.lineTo(xx + w, y + bh / 2); ctx.lineTo(xx + w / 2, y + bh * 0.8); ctx.closePath(); } }
+      else if (t === 2) { for (let q = 0; q < 3; q++) { ctx.moveTo(0, y + bh * (0.25 + q * 0.25)); for (let i = 0; i <= 32; i++) ctx.lineTo(i * size / 32, y + bh * (0.25 + q * 0.25) + (i % 2 ? 3 : -3)); } }
+      else { for (let i = 0; i < 16; i++) { const xx = i * size / 16, w = size / 16; ctx.moveTo(xx, y + bh * 0.8); ctx.lineTo(xx + w / 2, y + bh * 0.2); ctx.lineTo(xx + w, y + bh * 0.8); } }
+      ctx.stroke();
+    }
+    applyFastGrain(ctx, size, seed + 21, 5, 1);
   } else if (type === 'grass') {
     applyFastGrain(ctx, size, seed + 17, 18, 2);
   } else if (type === 'water') {
