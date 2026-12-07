@@ -481,7 +481,7 @@ void main() {
   vec2 texel = 1.0 / uResolution;
   vec3 col = texture(uAccumTex, vUv).rgb;
 
-  // Crisp 5x5 perceptual edge-preserving denoiser (removes MC grain without blurring textures)
+  // Edge-preserving 7x7 denoiser (removes sampling grain without blurring textures)
   if (uDenoise == 1) {
     vec3 nbAvg = vec3(0.0);
     for (int ox = -1; ox <= 1; ox++) {
@@ -495,17 +495,22 @@ void main() {
     vec3 ref = (spike > 0.35 && uFrame < 64) ? mix(col, nbAvg, 0.70) : col;
     vec3 refTM = ref / (vec3(1.0) + max(ref, vec3(0.0)));
 
-    float rangeK = mix(3.2, 22.0, clamp(float(uFrame) / 36.0, 0.0, 1.0));
+    // Filter strength eases off gradually (with the square root of the sample count)
+    // instead of switching off after a few dozen samples, and uses a wider 7x7 footprint
+    // while the image is still noisy. Edges are kept by the tone-mapped range weight.
+    float conv = clamp(sqrt(float(uFrame) / 256.0), 0.0, 1.0);
+    float rangeK = mix(2.0, 16.0, conv);
+    float spatialK = mix(0.12, 0.35, conv);
     vec3 sum = ref;
     float wSum = 1.0;
-    for (int x = -2; x <= 2; x++) {
-      for (int y = -2; y <= 2; y++) {
+    for (int x = -3; x <= 3; x++) {
+      for (int y = -3; y <= 3; y++) {
         if (x == 0 && y == 0) continue;
         float dist2 = float(x * x + y * y);
         vec3 s = texture(uAccumTex, vUv + vec2(float(x), float(y)) * texel).rgb;
         vec3 sTM = s / (vec3(1.0) + max(s, vec3(0.0)));
         float diff = length(sTM - refTM);
-        float w = exp(-diff * diff * rangeK - dist2 * 0.25);
+        float w = exp(-diff * diff * rangeK - dist2 * spatialK);
         sum += s * w;
         wSum += w;
       }
@@ -1042,7 +1047,15 @@ export class CyclesPathTracer {
       const triFactor = Math.max(1, Math.log2(Math.max(2, this.triCount)) / 12);
       const stripPixels = Math.max(16384, Math.floor((this.stripBudget || 120000) / triFactor));
       const stripH = Math.max(8, Math.min(h, Math.floor(stripPixels / w)));
-      const stripsPerStep = this.stripsPerStep || 2;
+      // Adapt how many strips go out per animation frame: add more while frames stay
+      // quick, back off when the GPU queue starts to slow the page down.
+      const nowT = performance.now();
+      const stepDt = this._lastStepT ? nowT - this._lastStepT : 16;
+      this._lastStepT = nowT;
+      if (!this.stripsPerStep) this.stripsPerStep = 2;
+      if (stepDt < 22) this.stripsPerStep = Math.min(24, this.stripsPerStep + 1);
+      else if (stepDt > 45) this.stripsPerStep = Math.max(1, this.stripsPerStep - 1);
+      const stripsPerStep = this.stripsPerStep;
       if (!this.tileY || this.tileY >= h) this.tileY = 0;
       for (let k = 0; k < stripsPerStep && this.tileY < h; k++) {
         const sh = Math.min(stripH, h - this.tileY);
@@ -1073,7 +1086,7 @@ export class CyclesPathTracer {
     gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uAccumTex'), 0);
     gl.uniform2f(gl.getUniformLocation(this.progDisp, 'uResolution'), w, h);
     gl.uniform1f(gl.getUniformLocation(this.progDisp, 'uExposure'), this.exposure);
-    gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uDenoise'), this.denoise && this.frame < 180 ? 1 : 0);
+    gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uDenoise'), this.denoise ? 1 : 0);
     gl.uniform1i(gl.getUniformLocation(this.progDisp, 'uFrame'), this.frame);
 
     gl.bindVertexArray(this.emptyVAO);
