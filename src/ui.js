@@ -218,6 +218,8 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     ptHudBar.style.display = on ? 'flex' : 'none';
     ptBtn.classList.toggle('active', on);
     if (on) {
+      // Save the model first: path tracing is the heaviest GPU work in the app.
+      if (window.__archsketchSaveNow) window.__archsketchSaveNow();
       pathTracer.buildSceneData();
       pathTracer.reset();
       statusHint.textContent = 'Cycles GPU Raytracer active — Pause anytime to freeze accumulation; drag/orbit anytime to re-frame.';
@@ -238,6 +240,15 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     document.getElementById('pt-sun-int').addEventListener('input', (e) => { pathTracer.sunIntensity = parseFloat(e.target.value); pathTracer.reset(); });
     document.getElementById('pt-lights').addEventListener('change', (e) => { pathTracer.interiorLights = e.target.checked; pathTracer.reset(); });
     document.getElementById('pt-denoise').addEventListener('change', (e) => { pathTracer.denoise = e.target.checked; pathTracer.displayDirty = true; });
+    const qSel = document.getElementById('pt-quality');
+    if (qSel) {
+      qSel.addEventListener('change', (e) => {
+        const draft = e.target.value === 'draft';
+        pathTracer.maxPixels = draft ? 0.3e6 : 1.0e6;
+        pathTracer.maxSamples = draft ? 96 : 256;
+        pathTracer.reset();
+      });
+    }
     document.getElementById('pt-save-png').addEventListener('click', () => {
       pathTracer.renderStep(true);
       ptCanvas.toBlob((blob) => {
