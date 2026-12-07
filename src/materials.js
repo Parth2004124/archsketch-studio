@@ -549,6 +549,40 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     grad.addColorStop(1, 'rgba(180,220,245,0.06)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
+  } else if (type === 'polished_tile') {
+    // Glossy vitrified floor tile: 2 x 2 tiles per texture tile (scale = metres
+    // per texture tile). Ivory ground with soft beige cloud veining and thin dark
+    // grout; each tile gets a slightly different shade.
+    softNoiseLayer(ctx, size, 6, 0.05, rng, '255,250,238', '150,130,100');
+    softNoiseLayer(ctx, size, 24, 0.035, rng, '255,252,245', '170,150,120');
+    for (let i = 0; i < 60; i++) {
+      ctx.strokeStyle = `rgba(185,165,135,${(0.04 + rng() * 0.07).toFixed(3)})`;
+      ctx.lineWidth = 0.6 + rng() * 1.8;
+      let x = rng() * size, y = rng() * size;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let k = 0; k < 6; k++) { const nx = x + (rng() - 0.5) * 70, ny = y + (rng() - 0.5) * 70; ctx.quadraticCurveTo(x + (rng() - 0.5) * 40, y + (rng() - 0.5) * 40, nx, ny); x = nx; y = ny; }
+      ctx.stroke();
+    }
+    const half = size / 2;
+    for (let ty = 0; ty < 2; ty++) for (let tx = 0; tx < 2; tx++) {
+      ctx.fillStyle = rng() > 0.5 ? `rgba(255,255,255,${(rng() * 0.05).toFixed(3)})` : `rgba(120,100,80,${(rng() * 0.04).toFixed(3)})`;
+      ctx.fillRect(tx * half, ty * half, half, half);
+    }
+    applyFastGrain(ctx, size, seed + 11, 3, 1);
+    ctx.fillStyle = 'rgba(70,62,55,0.75)';
+    ctx.fillRect(0, 0, size, 1.5); ctx.fillRect(0, half - 0.75, size, 1.5);
+    ctx.fillRect(0, 0, 1.5, size); ctx.fillRect(half - 0.75, 0, 1.5, size);
+  } else if (type === 'turf') {
+    // Artificial grass: dense short blades in mixed greens with pale tips.
+    const shades = ['46,110,38', '62,132,44', '80,150,52', '38,92,32', '104,166,70', '150,190,110'];
+    for (let i = 0; i < size * size / 9; i++) {
+      const x = rng() * size, y = rng() * size;
+      const len = 3 + rng() * 7, a = -Math.PI / 2 + (rng() - 0.5) * 1.6;
+      ctx.strokeStyle = `rgba(${shades[Math.floor(rng() * shades.length)]},${(0.55 + rng() * 0.45).toFixed(2)})`;
+      ctx.lineWidth = 0.8 + rng() * 0.8;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
+    }
+    softNoiseLayer(ctx, size, 8, 0.08, rng, '200,230,150', '10,40,10');
   } else if (type === 'grass') {
     applyFastGrain(ctx, size, seed + 17, 18, 2);
   } else if (type === 'water') {
