@@ -21,6 +21,8 @@ import {
   raySegmentClosest,
   formatLength,
   computeFaceFitUVs,
+  computeWorldProjUVs,
+  WORLD_PROJ_TEXTYPES,
 } from './math.js';
 import { generateProceduralTextureCanvas, hexToRgbNorm, isPhotoCached } from './materials.js';
 
@@ -698,7 +700,7 @@ export class CADRenderer {
         }
         const batch = matBatches.get(mat.id);
 
-        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, wn) : null;
+        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, wn) : (WORLD_PROJ_TEXTYPES.has(mat.texType) ? computeWorldProjUVs(worldPts, wn, mat) : null);
         const triList = [];
         for (let i = 0; i < tri.indices.length; i += 3) {
           const i0 = tri.indices[i];

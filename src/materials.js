@@ -325,6 +325,47 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     ctx.fillStyle = 'rgba(0,0,0,0.024)';
     for (let x = step; x < size; x += step * 2) ctx.fillRect(x, 0, 1.2, size);
     applyFastGrain(ctx, size, seed + 5, 5, 1);
+  } else if (type === 'slub') {
+    // Slub-weave upholstery cover: short, uneven horizontal dashes of lighter and
+    // darker yarn over the base colour (tileable: dashes wrap across the edge).
+    const base = hexToRgbNorm(mat.color || '#b0674a').map((v) => Math.round(v * 255));
+    const mix = (c, t, w) => c.map((v, i) => Math.round(v * (1 - w) + t[i] * w));
+    const beige = [226, 205, 178];
+    const dark = base.map((v) => Math.round(v * 0.62));
+    const rowH = Math.max(2, Math.round(size / 150));
+    for (let y = 0; y < size; y += rowH) {
+      let x = rng() * 20;
+      while (x < size + 40) {
+        const len = 6 + rng() * 34;
+        const r = rng();
+        const col = r < 0.42 ? mix(base, beige, 0.45 + rng() * 0.45) : r < 0.72 ? mix(base, dark, 0.35 + rng() * 0.5) : mix(base, beige, rng() * 0.2);
+        ctx.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${0.55 + rng() * 0.4})`;
+        const h = rowH * (0.7 + rng() * 0.6);
+        const yy = y + (rng() - 0.5) * rowH * 0.5;
+        ctx.fillRect(x, yy, len, h);
+        if (x + len > size) ctx.fillRect(x - size, yy, len, h);
+        x += len + rng() * 8;
+      }
+    }
+    applyFastGrain(ctx, size, seed + 9, 10, 1);
+  } else if (type === 'chevron') {
+    // Cushion cover: off-white ground, two broad navy chevrons (V) and
+    // mustard horizontal bands behind them, with soft fuzzy edges.
+    ctx.fillStyle = '#ece9e1';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#d6aa2c';
+    for (const yb of [0.50, 0.66, 0.84]) ctx.fillRect(0, size * yb, size, size * 0.055);
+    ctx.strokeStyle = '#1f2741';
+    ctx.lineWidth = size * 0.11;
+    ctx.lineJoin = 'miter';
+    for (const y0 of [0.08, 0.42]) {
+      ctx.beginPath();
+      ctx.moveTo(-size * 0.05, size * y0);
+      ctx.lineTo(size * 0.5, size * (y0 + 0.30));
+      ctx.lineTo(size * 1.05, size * y0);
+      ctx.stroke();
+    }
+    applyFastGrain(ctx, size, seed + 3, 14, 1);
   } else if (type === 'concrete') {
     const rows = 4;
     const rh = size / rows;

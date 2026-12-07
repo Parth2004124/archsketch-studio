@@ -12,6 +12,8 @@ import {
   mat4TransformPoint,
   mat4TransformDir,
   computeFaceFitUVs,
+  computeWorldProjUVs,
+  WORLD_PROJ_TEXTYPES,
 } from './math.js';
 import { generateProceduralTextureCanvas, hexToRgbNorm, isPhotoCached } from './materials.js';
 
@@ -761,7 +763,7 @@ export class CyclesPathTracer {
           return fNorm;
         };
 
-        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, fNorm) : null;
+        const fitUVs = mat.texType === 'photo' ? computeFaceFitUVs(worldPts, fNorm) : (WORLD_PROJ_TEXTYPES.has(mat.texType) ? computeWorldProjUVs(worldPts, fNorm, mat) : null);
         for (let i = 0; i < tri.indices.length; i += 3) {
           const i0 = tri.indices[i], i1 = tri.indices[i + 1], i2 = tri.indices[i + 2];
           const p0 = worldPts[i0], p1 = worldPts[i1], p2 = worldPts[i2];
