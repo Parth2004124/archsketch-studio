@@ -187,7 +187,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, float maxDist, bool shadowMode) {
   best.t = maxDist;
 
   vec3 invDir = 1.0 / (rd + vec3(1e-12));
-  int stack[32];
+  int stack[64];
   int sp = 0;
   stack[sp++] = 0;
 
@@ -248,7 +248,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, float maxDist, bool shadowMode) {
     } else {
       int left = int(n0.w + 0.5);
       int right = int(n1.w + 0.5);
-      if (sp < 30) {
+      if (sp < 62) {
         stack[sp++] = right;
         stack[sp++] = left;
       }
@@ -940,6 +940,7 @@ export class CyclesPathTracer {
 
   reset() {
     this.frame = 0;
+    this.tileY = 0;
     this.displayDirty = true;
   }
 
@@ -948,7 +949,12 @@ export class CyclesPathTracer {
     const gl = this.gl;
 
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2) * this.scale;
+    // Cap the traced resolution: a single full-screen pass at high DPI can run long
+    // enough on large scenes for the GPU driver to reset (WebGL context lost).
+    let dpr = Math.min(window.devicePixelRatio || 1, 1.5) * this.scale;
+    const maxPixels = this.maxPixels || 1.0e6;
+    const px = rect.width * rect.height * dpr * dpr;
+    if (px > maxPixels) dpr *= Math.sqrt(maxPixels / px);
     const w = Math.max(64, Math.floor(rect.width * dpr));
     const h = Math.max(64, Math.floor(rect.height * dpr));
 
@@ -1028,9 +1034,33 @@ export class CyclesPathTracer {
       gl.uniform4fv(gl.getUniformLocation(this.progPT, 'uSectionPlanes'), sectionFlat);
       gl.uniform1i(gl.getUniformLocation(this.progPT, 'uSectionCount'), sectionPlanes.length);
 
+      // Trace the frame in horizontal strips, a few per animation frame, so no single
+      // GPU submission runs long enough to trip the driver watchdog. Cost per strip is
+      // scaled by scene size (stripBudget / stripsPerStep can be tuned per device).
       gl.bindVertexArray(this.emptyVAO);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      this.frame++;
+      gl.enable(gl.SCISSOR_TEST);
+      const triFactor = Math.max(1, Math.log2(Math.max(2, this.triCount)) / 12);
+      const stripPixels = Math.max(16384, Math.floor((this.stripBudget || 120000) / triFactor));
+      const stripH = Math.max(8, Math.min(h, Math.floor(stripPixels / w)));
+      const stripsPerStep = this.stripsPerStep || 2;
+      if (!this.tileY || this.tileY >= h) this.tileY = 0;
+      for (let k = 0; k < stripsPerStep && this.tileY < h; k++) {
+        const sh = Math.min(stripH, h - this.tileY);
+        gl.scissor(0, this.tileY, w, sh);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.flush();
+        this.tileY += sh;
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      if (this.tileY >= h) {
+        this.tileY = 0;
+        this.frame++;
+        this.displayDirty = true;
+      } else if (this.frame > 0 && !forceDisplay) {
+        // Mid-frame: keep showing the last completed frame.
+        gl.bindVertexArray(null);
+        return;
+      }
     }
 
     // Tone-mapped + Denoised Display Pass to Screen

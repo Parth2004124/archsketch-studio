@@ -10,6 +10,38 @@ const { CADDocument } = kernel;
 const { loadTemplate } = arch;
 const { add3, scale3 } = math;
 
+
+// ---- Large-model autosave (IndexedDB) -------------------------------------
+// localStorage tops out around 5 MB, which real home models quickly exceed, so the
+// working model is autosaved to IndexedDB instead (hundreds of MB available).
+const IDB_NAME = 'archsketch';
+const IDB_STORE = 'kv';
+function idbOpen() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(IDB_STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbGet(key) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(IDB_STORE, 'readonly').objectStore(IDB_STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbPut(key, value) {
+  const db = await idbOpen();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put(value, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 async function initLiveAgentBridge(doc, renderer, tools) {
   const pill = document.getElementById('agent-link-pill');
   const pillText = pill?.querySelector('.agent-text');
@@ -160,6 +192,16 @@ async function boot() {
 
   if (!restored) {
     try {
+      const rec = await idbGet('autosave');
+      if (rec && rec.state && (rec.ts || 0) >= localTs) {
+        doc.deserialize(rec.state, false);
+        restored = true;
+      }
+    } catch {}
+  }
+
+  if (!restored) {
+    try {
       const saved = localStorage.getItem('archsketch_autosave_v1');
       if (saved) {
         doc.deserialize(saved, false);
@@ -181,6 +223,42 @@ async function boot() {
     pathTracer.triTex = null;
     pathTracer.reset();
   });
+
+  // Debounced autosave of the full model to IndexedDB, plus an immediate save hook
+  // used before raytracing and when the GPU drops the WebGL context.
+  let autosaveTimer = null;
+  const saveNow = async () => {
+    clearTimeout(autosaveTimer);
+    try {
+      await idbPut('autosave', { ts: Date.now(), state: doc.serialize() });
+      try { localStorage.setItem('archsketch_autosave_ts', String(Date.now())); } catch {}
+      return true;
+    } catch (err) {
+      console.warn('Autosave failed', err);
+      return false;
+    }
+  };
+  doc.onChange(() => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(saveNow, 2500);
+  });
+  window.addEventListener('beforeunload', () => { saveNow(); });
+  window.__archsketchSaveNow = saveNow;
+
+  const onContextLost = (e) => {
+    e.preventDefault();
+    pathTracer.active = false;
+    saveNow().then((ok) => {
+      const msg = ok
+        ? 'The graphics driver reset while rendering. Your model has been saved in this browser - reload the page to continue.'
+        : 'The graphics driver reset while rendering. Click Save to download your model before reloading.';
+      const hint = document.getElementById('status-hint');
+      if (hint) hint.textContent = msg;
+      try { window.alert(msg); } catch {}
+    });
+  };
+  glCanvas.addEventListener('webglcontextlost', onContextLost, false);
+  ptCanvas.addEventListener('webglcontextlost', onContextLost, false);
 
   const tools = new ToolManager(doc, renderer);
   initStudioUI(doc, renderer, tools, pathTracer);

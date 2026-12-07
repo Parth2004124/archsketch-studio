@@ -218,6 +218,8 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     ptHudBar.style.display = on ? 'flex' : 'none';
     ptBtn.classList.toggle('active', on);
     if (on) {
+      // Save the model first: path tracing is the heaviest GPU work in the app.
+      if (window.__archsketchSaveNow) window.__archsketchSaveNow();
       pathTracer.buildSceneData();
       pathTracer.reset();
       statusHint.textContent = 'Cycles GPU Raytracer active — Pause anytime to freeze accumulation; drag/orbit anytime to re-frame.';
