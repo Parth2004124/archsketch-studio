@@ -574,7 +574,7 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     ctx.fillRect(0, 0, 1.5, size); ctx.fillRect(half - 0.75, 0, 1.5, size);
   } else if (type === 'turf') {
     // Artificial grass: dense short blades in mixed greens with pale tips.
-    const shades = ['46,110,38', '62,132,44', '80,150,52', '38,92,32', '104,166,70', '150,190,110'];
+    const shades = ['30,72,24', '40,88,28', '52,104,34', '24,58,20', '66,120,44', '96,140,70'];
     for (let i = 0; i < size * size / 9; i++) {
       const x = rng() * size, y = rng() * size;
       const len = 3 + rng() * 7, a = -Math.PI / 2 + (rng() - 0.5) * 1.6;
