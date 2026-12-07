@@ -692,4 +692,4 @@ export function computeWorldProjUVs(worldPts, n, mat) {
   });
 }
 
-export const WORLD_PROJ_TEXTYPES = new Set(['chevron', 'slub']);
+export const WORLD_PROJ_TEXTYPES = new Set(['chevron', 'slub', 'paint']);

@@ -274,6 +274,28 @@ export function resizeImageFileToDataUrl(file, maxDim = 512) {
   });
 }
 
+// Tileable smooth value-noise layer: a coarse random grid drawn 3x3 and upscaled
+// with bilinear smoothing, then cropped, so the result wraps seamlessly.
+function softNoiseLayer(ctx, size, cells, amp, rng, light = '255,255,255', dark = '0,0,0') {
+  const small = document.createElement('canvas');
+  small.width = cells * 3; small.height = cells * 3;
+  const sc = small.getContext('2d');
+  const vals = [];
+  for (let i = 0; i < cells * cells; i++) vals.push(rng() * 2 - 1);
+  for (let y = 0; y < cells * 3; y++) {
+    for (let x = 0; x < cells * 3; x++) {
+      const v = vals[(y % cells) * cells + (x % cells)];
+      sc.fillStyle = v >= 0 ? `rgba(${light},${(v * amp).toFixed(4)})` : `rgba(${dark},${(-v * amp).toFixed(4)})`;
+      sc.fillRect(x, y, 1, 1);
+    }
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, -size, -size, size * 3, size * 3);
+  ctx.restore();
+}
+
 export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = null) {
   if ((mat.texType === 'photo' || mat.photoDataUrl) && mat.photoDataUrl) {
     const photoCanvas = cachePhotoDataUrl(mat.photoDataUrl, size, onPhotoReady);
@@ -325,6 +347,28 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
     ctx.fillStyle = 'rgba(0,0,0,0.024)';
     for (let x = step; x < size; x += step * 2) ctx.fillRect(x, 0, 1.2, size);
     applyFastGrain(ctx, size, seed + 5, 5, 1);
+  } else if (type === 'paint') {
+    // Matte emulsion on plastered wall, mapped in world metres (scale = metres
+    // per tile): broad, very soft tonal drift; roller orange-peel stipple; faint
+    // vertical roller laps; fine pigment grain. Kept low-contrast so walls read
+    // as clean paint rather than stained plaster.
+    softNoiseLayer(ctx, size, 4, 0.035, rng, '255,252,245', '60,50,40');
+    softNoiseLayer(ctx, size, 16, 0.025, rng);
+    for (let i = 0; i < 7; i++) {
+      const x = rng() * size;
+      const w = size * (0.07 + rng() * 0.08);
+      const g = ctx.createLinearGradient(x, 0, x + w, 0);
+      const a = 0.010 + rng() * 0.012;
+      const tint = rng() > 0.5 ? '255,255,255' : '50,45,40';
+      g.addColorStop(0, `rgba(${tint},0)`);
+      g.addColorStop(0.5, `rgba(${tint},${a})`);
+      g.addColorStop(1, `rgba(${tint},0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(x, 0, w, size);
+      if (x + w > size) ctx.fillRect(x - size, 0, w, size);
+    }
+    softNoiseLayer(ctx, size, 128, 0.045, rng);
+    applyFastGrain(ctx, size, seed + 3, 4, 1);
   } else if (type === 'slub') {
     // Slub-weave upholstery cover: short, uneven horizontal dashes of lighter and
     // darker yarn over the base colour (tileable: dashes wrap across the edge).
