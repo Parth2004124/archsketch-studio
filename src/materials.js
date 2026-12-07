@@ -583,6 +583,25 @@ export function generateProceduralTextureCanvas(mat, size = 512, onPhotoReady = 
       ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); ctx.stroke();
     }
     softNoiseLayer(ctx, size, 8, 0.08, rng, '200,230,150', '10,40,10');
+  } else if (type === 'quilt') {
+    // Quilted cover: stitched horizontal bands of zigzags, diamonds, wavy
+    // lines and chevrons, lighter thread over the base colour.
+    const base = hexToRgbNorm(mat.color || '#dcb6b8').map((v) => Math.round(v * 255));
+    const hi = base.map((v) => Math.round(v + (255 - v) * 0.55));
+    const lo = base.map((v) => Math.round(v * 0.86));
+    const bh = size / 8;
+    for (let b = 0; b < 8; b++) {
+      const y = b * bh, t = b % 4;
+      ctx.strokeStyle = `rgb(${lo.join(',')})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(0, y + 1); ctx.lineTo(size, y + 1); ctx.stroke();
+      ctx.strokeStyle = `rgb(${hi.join(',')})`; ctx.lineWidth = 2.4; ctx.beginPath();
+      if (t === 0) { ctx.moveTo(0, y + bh * 0.75); for (let i = 0; i <= 16; i++) ctx.lineTo(i * size / 16, y + (i % 2 ? bh * 0.25 : bh * 0.75)); }
+      else if (t === 1) { for (let i = 0; i < 16; i++) { const xx = i * size / 16, w = size / 16; ctx.moveTo(xx, y + bh / 2); ctx.lineTo(xx + w / 2, y + bh * 0.2); ctx.lineTo(xx + w, y + bh / 2); ctx.lineTo(xx + w / 2, y + bh * 0.8); ctx.closePath(); } }
+      else if (t === 2) { for (let q = 0; q < 3; q++) { ctx.moveTo(0, y + bh * (0.25 + q * 0.25)); for (let i = 0; i <= 32; i++) ctx.lineTo(i * size / 32, y + bh * (0.25 + q * 0.25) + (i % 2 ? 3 : -3)); } }
+      else { for (let i = 0; i < 16; i++) { const xx = i * size / 16, w = size / 16; ctx.moveTo(xx, y + bh * 0.8); ctx.lineTo(xx + w / 2, y + bh * 0.2); ctx.lineTo(xx + w, y + bh * 0.8); } }
+      ctx.stroke();
+    }
+    applyFastGrain(ctx, size, seed + 21, 5, 1);
   } else if (type === 'grass') {
     applyFastGrain(ctx, size, seed + 17, 18, 2);
   } else if (type === 'water') {
