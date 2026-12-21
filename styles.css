@@ -985,3 +985,36 @@ html, body {
   border-color: var(--accent);
 }
 
+
+/* Site & Environment / Heliodon fields */
+.env-field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 8px;
+  margin: 6px 0;
+}
+.env-field-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.env-field-grid .tray-input,
+.env-field-grid .tray-select { max-width: none; width: 100%; box-sizing: border-box; }
+.env-info {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin: 4px 0;
+  line-height: 1.45;
+}
+.env-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  margin: 6px 0 3px;
+}
+.env-seg {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+}

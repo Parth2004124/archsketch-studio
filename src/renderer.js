@@ -25,6 +25,10 @@ import {
   WORLD_PROJ_TEXTYPES,
 } from './math.js';
 import { generateProceduralTextureCanvas, hexToRgbNorm, isPhotoCached } from './materials.js';
+import { EnvironmentManager, PICK_LAYERS } from './environment/EnvironmentManager.js';
+import { createDefaultSunState, computeSunLighting } from './environment/SolarSkySystem.js';
+
+export { PICK_LAYERS };
 
 const SHADOW_VS = `#version 300 es
 precision highp float;
@@ -107,6 +111,7 @@ uniform int uSectionCount;
 uniform int uSectionFill;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
+uniform float uAmbient; // sky light level from the sun system: 1 by day, ~0.1 at night
 
 out vec4 fragColor;
 
@@ -180,7 +185,7 @@ void main() {
   // Linearized albedo & PBR Sun + Sky Environment Lighting
   vec3 linAlbedo = pow(clamp(baseCol, 0.0, 1.0), vec3(2.2));
   float hemi = 0.5 + 0.5 * N.z;
-  vec3 skyAmb = mix(vec3(0.32, 0.30, 0.28), vec3(0.74, 0.84, 0.98), hemi);
+  vec3 skyAmb = mix(vec3(0.32, 0.30, 0.28), vec3(0.74, 0.84, 0.98), hemi) * uAmbient;
   float diff = max(dot(N, uSunDir), 0.0);
   float shadow = calcShadow(vLightSpacePos, N);
 
@@ -188,7 +193,7 @@ void main() {
   vec3 H = normalize(uSunDir + V);
   vec3 R = reflect(-V, N);
   float rHemi = 0.5 + 0.5 * R.z;
-  vec3 envRefl = mix(vec3(0.30, 0.28, 0.26), vec3(0.75, 0.86, 1.04), pow(rHemi, 0.7));
+  vec3 envRefl = mix(vec3(0.30, 0.28, 0.26), vec3(0.75, 0.86, 1.04), pow(rHemi, 0.7)) * uAmbient;
 
   float ndotv = max(dot(N, V), 0.0);
   vec3 F0 = mix(vec3(0.04), linAlbedo, metal);
@@ -312,13 +317,9 @@ export class CADRenderer {
     this.showFog = true;
     this.skyTheme = 'daylight'; // 'daylight' | 'studio' | 'blueprint'
 
-    this.sun = {
-      hour: 14.2,      // 2:12 PM
-      month: 6,        // June
-      latitude: 38,    // degrees North
-      northAngle: 15,  // degrees
-      animating: false,
-    };
+    // Solar study state: local time, date and site location (see SolarSkySystem.js).
+    // Defaults to Pune and today's date; saved per project with the environment.
+    this.sun = createDefaultSunState();
 
     this.hovered = null; // { type, id, point, normal }
     this.overlayState = {
@@ -342,6 +343,11 @@ export class CADRenderer {
 
     this.initGL();
     this.buildGridAndAxes();
+
+    // Terrain, foliage, water, horizon and sky. Lives outside the B-Rep document and
+    // outside pickMeshes/pickEdges, so CAD tools never see it (see PICK_LAYERS).
+    this.environment = new EnvironmentManager(this.gl, this);
+    this.frameLighting = null;
   }
 
   initGL() {
@@ -569,35 +575,11 @@ export class CADRenderer {
     };
   }
 
-  // Solar Heliodon calculation (simplified astronomical equation)
+  // Solar position from local time, date, latitude/longitude and UTC offset (NOAA
+  // equations). Also used by the path tracer, so both renderers share one sun.
   getSunVectorAndColor() {
-    const { hour, month, latitude, northAngle } = this.sun;
-    const decl = 23.44 * Math.sin(((2 * Math.PI) / 12) * (month - 3.2)) * (Math.PI / 180);
-    const lat = (latitude * Math.PI) / 180;
-    const ha = ((hour - 12) * 15 * Math.PI) / 180;
-
-    const sinAlt = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(ha);
-    const alt = Math.max(0.06, Math.asin(clamp(sinAlt, -1, 1)));
-    const cosAz = (Math.sin(decl) - Math.sin(lat) * Math.sin(alt)) / (Math.cos(lat) * Math.cos(alt) + 1e-6);
-    let az = Math.acos(clamp(cosAz, -1, 1));
-    if (ha > 0) az = 2 * Math.PI - az;
-    az += (northAngle * Math.PI) / 180;
-
-    // Convert compass azimuth (0 = +Y North) & altitude to XYZ
-    const sunDir = norm3({
-      x: Math.cos(alt) * Math.sin(az),
-      y: Math.cos(alt) * Math.cos(az),
-      z: Math.sin(alt),
-    });
-
-    // Warm golden-hour color at low altitude, crisp daylight high up
-    const low = 1.0 - clamp((alt - 0.06) / 0.45, 0, 1);
-    const sunColor = [
-      1.0,
-      1.0 - low * 0.25,
-      0.96 - low * 0.45,
-    ];
-    return { sunDir, sunColor, altitudeDeg: (alt * 180) / Math.PI };
+    const L = computeSunLighting(this.sun);
+    return { ...L, sunDir: L.sunDir, sunColor: L.sunColor, altitudeDeg: L.altitudeDeg };
   }
 
   // Compile Document B-Rep into GPU vertex buffers + CPU picking cache
@@ -836,11 +818,23 @@ export class CADRenderer {
     gl.bindVertexArray(null);
 
     this.cachedBatches = { batches, edgeCount: edgeVerts.length / 7 };
+    // Scene bounds change only when the document does, so measure them here rather than
+    // every frame (on a large home model this walk costs ~12 ms per frame).
+    this.cachedMetrics = this.doc.computeSceneMetrics();
     this.doc.dirty = false;
   }
 
-  pickScene(sx, sy, preferEdges = false) {
+  // layers: PICK_LAYERS bit mask. Every CAD tool calls this without a mask, so it only
+  // ever tests architectural faces and edges. PICK_LAYERS.TERRAIN is used by the
+  // Terrain Edit brush, and the environment answers it only while that mode is on.
+  pickScene(sx, sy, preferEdges = false, layers = PICK_LAYERS.ARCHITECTURE) {
     const { ro, rd } = this.screenToRay(sx, sy);
+    let terrainPick = null;
+    if (layers & PICK_LAYERS.TERRAIN) {
+      const hit = this.environment.pickTerrain(ro, rd);
+      terrainPick = hit ? { type: 'terrain', id: null, point: hit.point, normal: hit.normal, distance: hit.t } : null;
+    }
+    if (!(layers & PICK_LAYERS.ARCHITECTURE)) return terrainPick;
     const activeSectionPlanes = this.getActiveSectionUniforms();
 
     const isClipped = (pt) => {
@@ -906,9 +900,11 @@ export class CADRenderer {
       }
     }
 
-    if (preferEdges && bestEdge) return bestEdge;
-    if (bestEdge && (!bestFace || bestEdge.screenDist < 4.5)) return bestEdge;
-    return bestFace;
+    let result = bestFace;
+    if (preferEdges && bestEdge) result = bestEdge;
+    else if (bestEdge && (!bestFace || bestEdge.screenDist < 4.5)) result = bestEdge;
+    if (terrainPick && (!result || terrainPick.distance < result.distance)) return terrainPick;
+    return result;
   }
 
   getActiveSectionUniforms() {
@@ -964,8 +960,21 @@ export class CADRenderer {
       this.rebuildSceneBuffers();
     }
 
-    const { eye, vp } = this.getCameraMatrices();
-    const { sunDir, sunColor } = this.getSunVectorAndColor();
+    const { eye, target, vp, invVP } = this.getCameraMatrices();
+    const env = this.environment;
+    env.beginFrame();
+
+    let bg = [0.91, 0.94, 0.97];
+    if (this.styleMode === 2 || this.skyTheme === 'studio') bg = [0.96, 0.965, 0.97];
+    else if (this.skyTheme === 'blueprint') bg = [0.09, 0.16, 0.28];
+    else if (this.styleMode === 1) bg = [0.93, 0.93, 0.92];
+    const physicalSky = this.skyTheme === 'daylight' && this.styleMode !== 1 && this.styleMode !== 2;
+    const forward = this.camera.walkMode
+      ? { x: Math.cos(this.camera.yaw), y: Math.sin(this.camera.yaw), z: 0 }
+      : sub3(target, eye);
+    const { light, fogColor, fogDensity } = env.frameLighting(forward, bg, physicalSky, this.showFog);
+    this.frameLighting = light;
+    const { sunDir, sunColor } = light;
     const sectionPlanes = this.getActiveSectionUniforms();
     const sectionFlat = new Float32Array(12);
     for (let i = 0; i < sectionPlanes.length; i++) {
@@ -974,7 +983,8 @@ export class CADRenderer {
     const sectionFill = this.doc.sectionPlanes.some((s) => s.active && s.showFill !== false) ? 1 : 0;
 
     // Fit directional light frustum around scene bounds
-    const metrics = this.doc.computeSceneMetrics();
+    const metrics = this.cachedMetrics || this.doc.computeSceneMetrics();
+    env.syncWithModel(metrics);
     const sceneCenter = scale3(add3(metrics.min, metrics.max), 0.5);
     const radius = Math.max(18, dist3(metrics.min, metrics.max) * 0.75);
     const lightEye = add3(sceneCenter, scale3(sunDir, radius * 2.2));
@@ -999,17 +1009,25 @@ export class CADRenderer {
         gl.bindVertexArray(b.vao);
         gl.drawArrays(gl.TRIANGLES, 0, b.count);
       }
+      if (env.visibleIn(this.styleMode)) env.renderShadowCasters(lightVP, eye);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
 
     // ---- PASS 2: MAIN SCENE ----
     gl.viewport(0, 0, pw, ph);
-    let bg = [0.91, 0.94, 0.97];
-    if (this.styleMode === 2 || this.skyTheme === 'studio') bg = [0.96, 0.965, 0.97];
-    else if (this.skyTheme === 'blueprint') bg = [0.09, 0.16, 0.28];
-    else if (this.styleMode === 1) bg = [0.93, 0.93, 0.92];
     gl.clearColor(bg[0], bg[1], bg[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const envFrame = {
+      vp, invVP, lightVP, eye, forward,
+      ortho: this.camera.ortho && !this.camera.walkMode,
+      light, fogColor, fogDensity,
+      shadows: this.showShadows && this.styleMode !== 2,
+      styleMode: this.styleMode,
+      shadowTex: this.shadowTex,
+      physicalSky,
+    };
+    env.renderSky(envFrame);
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -1028,8 +1046,9 @@ export class CADRenderer {
     gl.uniform4fv(gl.getUniformLocation(this.progFace, 'uSectionPlanes'), sectionFlat);
     gl.uniform1i(gl.getUniformLocation(this.progFace, 'uSectionCount'), sectionPlanes.length);
     gl.uniform1i(gl.getUniformLocation(this.progFace, 'uSectionFill'), sectionFill);
-    gl.uniform3fv(gl.getUniformLocation(this.progFace, 'uFogColor'), bg);
-    gl.uniform1f(gl.getUniformLocation(this.progFace, 'uFogDensity'), this.showFog && !this.camera.ortho ? 0.0085 : 0.0);
+    gl.uniform3fv(gl.getUniformLocation(this.progFace, 'uFogColor'), fogColor);
+    gl.uniform1f(gl.getUniformLocation(this.progFace, 'uFogDensity'), !envFrame.ortho ? fogDensity : 0.0);
+    gl.uniform1f(gl.getUniformLocation(this.progFace, 'uAmbient'), light.ambient);
 
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
@@ -1053,6 +1072,9 @@ export class CADRenderer {
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
+    // 1b. Site terrain, horizon ground and instanced foliage
+    env.renderOpaque(envFrame);
+
     // 2. Grid & RGB Axes (occluded by opaque geometry)
     gl.depthMask(false);
     gl.useProgram(this.progLine);
@@ -1070,7 +1092,9 @@ export class CADRenderer {
       gl.drawArrays(gl.LINES, 0, this.axesVertCount);
     }
 
-    // 3. Transparent / X-Ray Faces
+    // 3. Water, then transparent / X-Ray Faces
+    env.renderTransparent(envFrame);
+    gl.depthMask(false);
     gl.useProgram(this.progFace);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 1.0);
@@ -1363,5 +1387,8 @@ export class CADRenderer {
       ctx.fillText(cl.text, bx + 6, by + 10);
       ctx.restore();
     }
+
+    // Terrain Edit brush outline
+    this.environment.drawHUD(ctx, (p) => this.worldToScreen(p));
   }
 }

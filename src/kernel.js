@@ -78,6 +78,9 @@ export class CADDocument {
     this.dimensions = []; // { id, p1, p2, offsetVec, layerId }
     this.labels = [];     // { id, p, anchor, text, layerId }
     this.sectionPlanes = []; // { id, name, axis, offset, flipped, active, showFill }
+    // Site & environment settings (terrain, foliage, sun location/date). Not geometry:
+    // owned and kept current by EnvironmentManager, saved here so they travel with the file.
+    this.environment = null;
 
     this.selected = {
       faces: new Set(),
@@ -191,6 +194,7 @@ export class CADDocument {
       dimensions: this.dimensions,
       labels: this.labels,
       sectionPlanes: this.sectionPlanes,
+      environment: this.environment,
       globalIdCounter,
     });
   }
@@ -229,6 +233,9 @@ export class CADDocument {
     this.dimensions = data.dimensions || [];
     this.labels = data.labels || [];
     this.sectionPlanes = data.sectionPlanes || [];
+    // Undo/redo snapshots (preserveHistory) keep the current site settings: environment
+    // changes are not undo steps, so stepping back through model edits must not revert them.
+    if (!preserveHistory) this.environment = data.environment ?? null;
     this.clearSelection();
     if (data.globalIdCounter && data.globalIdCounter > globalIdCounter) {
       globalIdCounter = data.globalIdCounter;

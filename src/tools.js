@@ -26,6 +26,7 @@ import {
   parseLengthInput,
 } from './math.js';
 import { nextId } from './kernel.js';
+import { PICK_LAYERS } from './environment/EnvironmentManager.js';
 import {
   buildWallChain,
   buildStaircaseGroup,
@@ -440,6 +441,18 @@ export class ToolManager {
     return false;
   }
 
+  // ---- Terrain Edit brush ----
+  // The only caller that asks pickScene for PICK_LAYERS.TERRAIN. Left drag raises,
+  // Shift+drag lowers, Alt+drag smooths. The building pad is protected.
+  sculptTerrainAt(e, apply) {
+    const env = this.renderer.environment;
+    const pick = this.renderer.pickScene(e.clientX, e.clientY, false, PICK_LAYERS.TERRAIN);
+    env.terrainEdit.hover = pick ? pick.point : null;
+    if (!pick || !apply) return;
+    const mode = e.shiftKey ? 'lower' : e.altKey ? 'smooth' : 'raise';
+    env.sculptAt(pick.point, mode);
+  }
+
   // ---- Pointer Events ----
   bindEvents() {
     const canvas = this.renderer.hudCanvas;
@@ -477,6 +490,14 @@ export class ToolManager {
         canvas.setPointerCapture(e.pointerId);
         return;
       }
+      // Terrain Edit mode: the left button sculpts the site instead of driving CAD tools
+      const env = this.renderer.environment;
+      if (env && env.terrainEdit.active) {
+        canvas.setPointerCapture(e.pointerId);
+        env.terrainEdit.stroking = true;
+        this.sculptTerrainAt(e, true);
+        return;
+      }
       this.handlePrimaryDown(e);
     });
 
@@ -511,6 +532,13 @@ export class ToolManager {
         return;
       }
 
+      const envMove = this.renderer.environment;
+      if (envMove && envMove.terrainEdit.active) {
+        this.sculptTerrainAt(e, envMove.terrainEdit.stroking && (e.buttons & 1) === 1);
+        this.lastScreen = { x: sx, y: sy };
+        return;
+      }
+
       this.handlePointerMove(e);
       this.lastScreen = { x: sx, y: sy };
     });
@@ -525,6 +553,13 @@ export class ToolManager {
         try { canvas.releasePointerCapture(e.pointerId); } catch {}
         return;
       }
+      const envUp = this.renderer.environment;
+      if (envUp && envUp.terrainEdit.stroking) {
+        envUp.endStroke();
+        try { canvas.releasePointerCapture(e.pointerId); } catch {}
+        return;
+      }
+      if (envUp && envUp.terrainEdit.active) return;
       if (e.button === 0) {
         this.handlePrimaryUp(e);
       }
