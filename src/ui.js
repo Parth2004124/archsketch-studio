@@ -23,6 +23,7 @@ import { nextId } from './kernel.js';
 import { resizeImageFileToDataUrl } from './materials.js';
 import { TOOL_HINTS } from './tools.js';
 import { InbuiltAIAssistant, AI_QUICK_PROMPTS } from './ai_assistant.js';
+import { computeSunTimes, formatClock } from './environment/SolarSkySystem.js';
 
 export function initStudioUI(doc, renderer, tools, pathTracer = null) {
   const vcbInput = document.getElementById('vcb-input');
@@ -684,33 +685,177 @@ export function initStudioUI(doc, renderer, tools, pathTracer = null) {
     document.getElementById('chk-hidden-geo').addEventListener('change', (e) => { renderer.showHiddenGeo = e.target.checked; doc.dirty = true; });
     document.getElementById('sel-sky-theme').addEventListener('change', (e) => { renderer.skyTheme = e.target.value; });
 
-    const sunHour = document.getElementById('sun-hour');
-    const sunMonth = document.getElementById('sun-month');
-    const sunLat = document.getElementById('sun-lat');
-    const sunHourLbl = document.getElementById('sun-hour-lbl');
-    const sunMonthLbl = document.getElementById('sun-month-lbl');
-    const sunLatLbl = document.getElementById('sun-lat-lbl');
-    const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    initSunPanel();
+    initEnvironmentPanel();
+  }
 
-    const updateSunUI = () => {
-      const h = Math.floor(renderer.sun.hour);
-      const m = Math.round((renderer.sun.hour - h) * 60);
-      sunHourLbl.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-      sunMonthLbl.textContent = MONTHS[renderer.sun.month - 1] || 'Jun';
-      sunLatLbl.textContent = `${renderer.sun.latitude}°`;
+  // 3b. Sun position: time, date, place and model orientation
+  function initSunPanel() {
+    const sun = renderer.sun;
+    const env = renderer.environment;
+    const $ = (id) => document.getElementById(id);
+    const PLACES = {
+      pune: { lat: 18.52, lon: 73.86, utc: 5.5 },
+      mumbai: { lat: 19.08, lon: 72.88, utc: 5.5 },
+      delhi: { lat: 28.61, lon: 77.21, utc: 5.5 },
+      bengaluru: { lat: 12.97, lon: 77.59, utc: 5.5 },
+      dubai: { lat: 25.2, lon: 55.27, utc: 4 },
+      london: { lat: 51.51, lon: -0.13, utc: 0 },
+      newyork: { lat: 40.71, lon: -74.01, utc: -5 },
     };
-    updateSunUI();
+    const FACINGS = ['0', '-90', '180', '90'];
+    const pad = (n) => String(n).padStart(2, '0');
 
-    sunHour.addEventListener('input', (e) => { renderer.sun.hour = parseFloat(e.target.value); updateSunUI(); });
-    sunMonth.addEventListener('input', (e) => { renderer.sun.month = parseInt(e.target.value, 10); updateSunUI(); });
-    sunLat.addEventListener('input', (e) => { renderer.sun.latitude = parseInt(e.target.value, 10); updateSunUI(); });
+    const refresh = () => {
+      $('sun-hour').value = sun.hour;
+      $('sun-hour-lbl').textContent = formatClock(sun.hour);
+      $('sun-date').value = `${sun.year}-${pad(sun.month)}-${pad(sun.day)}`;
+      if (document.activeElement !== $('sun-lat')) $('sun-lat').value = sun.latitude;
+      if (document.activeElement !== $('sun-lon')) $('sun-lon').value = sun.longitude;
+      if (document.activeElement !== $('sun-utc')) $('sun-utc').value = sun.utcOffset;
+      if (document.activeElement !== $('sun-north')) $('sun-north').value = sun.northAngle;
+      const placeId = Object.keys(PLACES).find((k) => {
+        const p = PLACES[k];
+        return Math.abs(p.lat - sun.latitude) < 0.01 && Math.abs(p.lon - sun.longitude) < 0.01 && p.utc === sun.utcOffset;
+      });
+      $('sun-place').value = placeId || 'custom';
+      const norm = ((Number(sun.northAngle) % 360) + 540) % 360 - 180;
+      const facing = FACINGS.find((f) => Math.abs(((Number(f) % 360) + 540) % 360 - 180 - norm) < 0.01);
+      $('sun-facing').value = facing ?? 'custom';
+      const L = renderer.getSunVectorAndColor();
+      const t = computeSunTimes(sun);
+      const up = L.altitudeDeg > -0.833;
+      $('sun-info').textContent =
+        `${up ? `Sun ${L.altitudeDeg.toFixed(0)}° up, bearing ${L.azimuthDeg.toFixed(0)}°` : 'Sun below horizon'}` +
+        ` · Sunrise ${t.sunrise !== null ? formatClock(t.sunrise) : '—'} · Sunset ${t.sunset !== null ? formatClock(t.sunset) : '—'}`;
+    };
+    renderer.sunUiRefresh = refresh;
+    env.onChange((reason) => { if (reason === 'load') refresh(); });
 
-    const animBtn = document.getElementById('btn-sun-animate');
-    animBtn.addEventListener('click', () => {
-      renderer.sun.animating = !renderer.sun.animating;
-      animBtn.textContent = renderer.sun.animating ? 'Pause Solar Day' : 'Animate Solar Day';
-      animBtn.classList.toggle('active', renderer.sun.animating);
+    const changed = () => { refresh(); env.notifySunChanged(); };
+    $('sun-hour').addEventListener('input', (e) => { sun.hour = parseFloat(e.target.value); changed(); });
+    $('sun-date').addEventListener('change', (e) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(e.target.value);
+      if (!m) return;
+      sun.year = +m[1]; sun.month = +m[2]; sun.day = +m[3];
+      changed();
     });
+    $('sun-place').addEventListener('change', (e) => {
+      const p = PLACES[e.target.value];
+      if (!p) return;
+      sun.latitude = p.lat; sun.longitude = p.lon; sun.utcOffset = p.utc;
+      changed();
+    });
+    const num = (id, key, min, max) => $(id).addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!Number.isFinite(v)) { refresh(); return; }
+      sun[key] = Math.max(min, Math.min(max, v));
+      changed();
+    });
+    num('sun-lat', 'latitude', -89, 89);
+    num('sun-lon', 'longitude', -180, 180);
+    num('sun-utc', 'utcOffset', -12, 14);
+    num('sun-north', 'northAngle', -360, 360);
+    $('sun-facing').addEventListener('change', (e) => {
+      if (e.target.value === 'custom') { $('sun-north').focus(); return; }
+      sun.northAngle = parseFloat(e.target.value);
+      changed();
+    });
+
+    const animBtn = $('btn-sun-animate');
+    animBtn.addEventListener('click', () => {
+      sun.animating = !sun.animating;
+      animBtn.textContent = sun.animating ? 'Pause Solar Day' : 'Animate Solar Day';
+      animBtn.classList.toggle('active', sun.animating);
+      if (!sun.animating) env.notifySunChanged();
+    });
+    refresh();
+  }
+
+  // 3c. Site & Environment: terrain, water, foliage, haze, Terrain Edit
+  function initEnvironmentPanel() {
+    const env = renderer.environment;
+    const $ = (id) => document.getElementById(id);
+    const fmt = {
+      amplitude: (v) => `${v.toFixed(1)} m`,
+      slope: (v) => `${(v * 100).toFixed(1)}%`,
+      dir: (v) => `${Math.round(v)}°`,
+      size: (v) => `${Math.round(v)} m`,
+      water: (v) => `${v.toFixed(2)} m`,
+      fog: (v) => (v <= 0 ? 'off' : `${Math.round(v * 5000)}`),
+      radius: (v) => `${v.toFixed(1)} m`,
+      strength: (v) => `${Math.round(v * 100)} cm`,
+    };
+
+    const sync = () => {
+      const s = env.state;
+      $('env-enabled').checked = s.enabled;
+      $('env-horizon').checked = s.horizon;
+      $('env-preset').value = s.preset;
+      $('env-terrain-mode').value = s.terrain.mode;
+      $('env-amplitude').value = s.terrain.amplitude; $('env-amplitude-lbl').textContent = fmt.amplitude(s.terrain.amplitude);
+      $('env-slope').value = s.terrain.slopeGrade; $('env-slope-lbl').textContent = fmt.slope(s.terrain.slopeGrade);
+      $('env-slope-dir').value = s.terrain.slopeDirDeg; $('env-slope-dir-lbl').textContent = fmt.dir(s.terrain.slopeDirDeg);
+      $('env-size').value = s.terrain.size; $('env-size-lbl').textContent = fmt.size(s.terrain.size);
+      $('env-water').checked = s.water.enabled;
+      $('env-water-level').value = s.water.level; $('env-water-level-lbl').textContent = fmt.water(s.water.level);
+      $('env-fog').value = s.fogDensity; $('env-fog-lbl').textContent = fmt.fog(s.fogDensity);
+      document.querySelectorAll('#env-density [data-density]').forEach((b) => b.classList.toggle('active', b.dataset.density === s.foliage.density));
+      document.querySelectorAll('[data-env-mode]').forEach((row) => { row.style.display = row.dataset.envMode === s.terrain.mode ? '' : 'none'; });
+      const te = env.terrainEdit;
+      $('btn-env-terrain-edit').classList.toggle('active', te.active);
+      $('btn-env-terrain-edit').textContent = te.active ? 'Exit Terrain Edit' : 'Terrain Edit';
+      $('env-brush-rows').style.display = te.active ? '' : 'none';
+      $('env-brush-radius').value = te.radius; $('env-brush-radius-lbl').textContent = fmt.radius(te.radius);
+      $('env-brush-strength').value = te.strength; $('env-brush-strength-lbl').textContent = fmt.strength(te.strength);
+      $('sel-sky-theme').value = renderer.skyTheme;
+      const hint = document.getElementById('status-hint');
+      if (hint && te.active) hint.textContent = 'Terrain Edit: drag to raise, Shift+drag to lower, Alt+drag to smooth.';
+    };
+    env.onChange(sync);
+
+    $('env-enabled').addEventListener('change', (e) => {
+      if (!e.target.checked && env.terrainEdit.active) env.setTerrainEdit(false);
+      env.update({ enabled: e.target.checked });
+    });
+    $('env-horizon').addEventListener('change', (e) => env.update({ horizon: e.target.checked }));
+    $('env-preset').addEventListener('change', (e) => env.applyPreset(e.target.value));
+    $('env-terrain-mode').addEventListener('change', (e) => env.update({ terrain: { mode: e.target.value } }));
+    // Sliders update their label while dragging and regenerate once on release
+    const slider = (id, lbl, format, apply) => {
+      $(id).addEventListener('input', (e) => { $(lbl).textContent = format(parseFloat(e.target.value)); });
+      $(id).addEventListener('change', (e) => apply(parseFloat(e.target.value)));
+    };
+    slider('env-amplitude', 'env-amplitude-lbl', fmt.amplitude, (v) => env.update({ terrain: { amplitude: v } }));
+    slider('env-slope', 'env-slope-lbl', fmt.slope, (v) => env.update({ terrain: { slopeGrade: v } }));
+    slider('env-slope-dir', 'env-slope-dir-lbl', fmt.dir, (v) => env.update({ terrain: { slopeDirDeg: v } }));
+    slider('env-size', 'env-size-lbl', fmt.size, (v) => env.update({ terrain: { size: v } }));
+    slider('env-water-level', 'env-water-level-lbl', fmt.water, (v) => env.update({ water: { level: v } }));
+    $('env-water').addEventListener('change', (e) => env.update({ water: { enabled: e.target.checked } }));
+    // Haze is cheap (a uniform), so it updates live
+    $('env-fog').addEventListener('input', (e) => env.update({ fogDensity: parseFloat(e.target.value) }));
+    document.querySelectorAll('#env-density [data-density]').forEach((b) => {
+      b.addEventListener('click', () => env.update({ foliage: { density: b.dataset.density } }));
+    });
+    $('btn-env-reseed').addEventListener('click', () => env.reseed());
+    $('btn-env-clear-edits').addEventListener('click', () => env.clearTerrainEdits());
+    $('btn-env-terrain-edit').addEventListener('click', () => {
+      if (!env.state.enabled) env.update({ enabled: true });
+      env.setTerrainEdit(!env.terrainEdit.active);
+    });
+    $('env-brush-radius').addEventListener('input', (e) => { env.terrainEdit.radius = parseFloat(e.target.value); sync(); });
+    $('env-brush-strength').addEventListener('input', (e) => { env.terrainEdit.strength = parseFloat(e.target.value); sync(); });
+
+    // Live performance readout so viewport cost can be checked on any machine
+    const stats = $('env-stats');
+    setInterval(() => {
+      const fps = renderer.frameMs ? Math.round(1000 / renderer.frameMs) : 0;
+      const st = env.stats;
+      stats.textContent = env.state.enabled
+        ? `${fps} fps · ${st.drawCalls} env draw calls · ${st.instances.toLocaleString()} plants · ${Math.round(st.terrainTriangles / 1000)}k terrain tris`
+        : `${fps} fps · environment hidden`;
+    }, 500);
+    sync();
   }
 
   // 4. Component Library

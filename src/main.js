@@ -5,6 +5,7 @@ import { CADRenderer } from './renderer.js';
 import { ToolManager } from './tools.js';
 import { initStudioUI } from './ui.js';
 import { CyclesPathTracer } from './pathtracer.js';
+import { computeSunTimes } from './environment/SolarSkySystem.js';
 
 const { CADDocument } = kernel;
 const { loadTemplate } = arch;
@@ -216,6 +217,7 @@ async function boot() {
 
   const ptCanvas = document.getElementById('pt-canvas');
   const renderer = new CADRenderer(glCanvas, hudCanvas, doc);
+  renderer.environment.bindDocument(doc);
   renderer.zoomExtents();
 
   const pathTracer = new CyclesPathTracer(ptCanvas, doc, renderer);
@@ -239,6 +241,12 @@ async function boot() {
     }
   };
   doc.onChange(() => {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(saveNow, 2500);
+  });
+  // Site & environment changes are saved too, without rebuilding the model's buffers.
+  renderer.environment.onChange((reason) => {
+    if (reason === 'load') return;
     clearTimeout(autosaveTimer);
     autosaveTimer = setTimeout(saveNow, 2500);
   });
@@ -267,22 +275,29 @@ async function boot() {
   let lastPTKey = '';
   const samplesLbl = document.getElementById('pt-samples-lbl');
 
+  let sunTimesKey = '';
+  let sunTimes = { sunrise: null, sunset: null };
   let lastTime = performance.now();
   function frame(now) {
     const dt = Math.min(0.05, (now - lastTime) / 1000);
+    // Smoothed frame time, shown in the Site & Environment panel
+    const rawMs = Math.min(250, now - lastTime);
+    renderer.frameMs = renderer.frameMs ? renderer.frameMs * 0.93 + rawMs * 0.07 : rawMs;
     lastTime = now;
 
     if (renderer.sun.animating) {
-      renderer.sun.hour += dt * 1.4;
-      if (renderer.sun.hour > 20.5) renderer.sun.hour = 6.0;
-      const sh = document.getElementById('sun-hour');
-      const sl = document.getElementById('sun-hour-lbl');
-      if (sh && sl) {
-        sh.value = renderer.sun.hour.toFixed(1);
-        const h = Math.floor(renderer.sun.hour);
-        const m = Math.round((renderer.sun.hour - h) * 60);
-        sl.textContent = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+      // Loop from just before sunrise to just after sunset for the chosen date and place
+      const s = renderer.sun;
+      const key = `${s.year}-${s.month}-${s.day}|${s.latitude}|${s.longitude}|${s.utcOffset}`;
+      if (key !== sunTimesKey) {
+        sunTimesKey = key;
+        sunTimes = computeSunTimes(s);
       }
+      const start = sunTimes.sunrise !== null ? sunTimes.sunrise - 0.5 : 0;
+      const end = sunTimes.sunset !== null ? sunTimes.sunset + 0.5 : 24;
+      s.hour += dt * 1.4;
+      if (s.hour > end || s.hour < start) s.hour = start;
+      if (typeof renderer.sunUiRefresh === 'function') renderer.sunUiRefresh();
     }
 
     if (renderer.camera.walkMode && tools.walkKeys.size > 0) {
@@ -303,7 +318,7 @@ async function boot() {
       const c = renderer.camera;
       const s = renderer.sun;
       const secKey = doc.sectionPlanes.map((sp) => `${sp.active}:${sp.axis}:${sp.offset}:${sp.flipped}`).join('|');
-      const ptKey = `${c.target.x.toFixed(3)},${c.target.y.toFixed(3)},${c.target.z.toFixed(3)},${c.azimuth.toFixed(4)},${c.elevation.toFixed(4)},${c.distance.toFixed(3)},${c.ortho},${c.orthoSize.toFixed(2)},${c.walkMode},${c.eyePos.x.toFixed(3)},${c.eyePos.y.toFixed(3)},${c.eyePos.z.toFixed(3)},${c.yaw.toFixed(4)},${c.pitch.toFixed(4)},${s.hour.toFixed(2)},${s.month},${s.latitude},${secKey}`;
+      const ptKey = `${c.target.x.toFixed(3)},${c.target.y.toFixed(3)},${c.target.z.toFixed(3)},${c.azimuth.toFixed(4)},${c.elevation.toFixed(4)},${c.distance.toFixed(3)},${c.ortho},${c.orthoSize.toFixed(2)},${c.walkMode},${c.eyePos.x.toFixed(3)},${c.eyePos.y.toFixed(3)},${c.eyePos.z.toFixed(3)},${c.yaw.toFixed(4)},${c.pitch.toFixed(4)},${s.hour.toFixed(2)},${s.year},${s.month},${s.day},${s.latitude},${s.longitude},${s.utcOffset},${s.northAngle},${secKey}`;
       if (ptKey !== lastPTKey) {
         lastPTKey = ptKey;
         pathTracer.reset();

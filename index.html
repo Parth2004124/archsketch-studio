@@ -281,22 +281,129 @@
           <div class="tray-body">
             <div class="slider-row">
               <span>Time</span>
-              <input type="range" id="sun-hour" min="5.5" max="20.5" step="0.1" value="14.2" />
-              <span id="sun-hour-lbl" class="mono-val">14:12</span>
+              <input type="range" id="sun-hour" min="0" max="23.983" step="0.0167" value="14.5" />
+              <span id="sun-hour-lbl" class="mono-val">14:30</span>
             </div>
             <div class="slider-row">
-              <span>Month</span>
-              <input type="range" id="sun-month" min="1" max="12" step="1" value="6" />
-              <span id="sun-month-lbl" class="mono-val">Jun</span>
+              <span>Date</span>
+              <input type="date" id="sun-date" class="tray-input" style="flex:1;max-width:none;" />
             </div>
             <div class="slider-row">
-              <span>Latitude</span>
-              <input type="range" id="sun-lat" min="-60" max="60" step="1" value="38" />
-              <span id="sun-lat-lbl" class="mono-val">38°</span>
+              <span>Place</span>
+              <select id="sun-place" class="tray-select" style="flex:1;max-width:none;">
+                <option value="pune">Pune</option>
+                <option value="mumbai">Mumbai</option>
+                <option value="delhi">Delhi</option>
+                <option value="bengaluru">Bengaluru</option>
+                <option value="dubai">Dubai</option>
+                <option value="london">London (GMT)</option>
+                <option value="newyork">New York (EST)</option>
+                <option value="custom">Custom…</option>
+              </select>
             </div>
+            <div class="env-field-grid">
+              <label>Latitude <input type="number" id="sun-lat" class="tray-input" min="-89" max="89" step="0.01" /></label>
+              <label>Longitude <input type="number" id="sun-lon" class="tray-input" min="-180" max="180" step="0.01" /></label>
+              <label>UTC offset (h) <input type="number" id="sun-utc" class="tray-input" min="-12" max="14" step="0.25" /></label>
+              <label>Model +Y faces
+                <select id="sun-facing" class="tray-select">
+                  <option value="0">North</option>
+                  <option value="-90">East</option>
+                  <option value="180">South</option>
+                  <option value="90">West</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </label>
+              <label>North angle (°) <input type="number" id="sun-north" class="tray-input" min="-360" max="360" step="1" /></label>
+            </div>
+            <div id="sun-info" class="env-info">Sun —</div>
             <div class="tray-btn-row">
               <button id="btn-sun-animate" class="mini-btn" style="width:100%;">Animate Solar Day</button>
             </div>
+          </div>
+        </section>
+
+        <!-- Site & Environment -->
+        <section class="tray-section">
+          <button class="tray-header"><span>Site &amp; Environment</span><span class="tray-chevron">▾</span></button>
+          <div class="tray-body">
+            <div class="chk-grid">
+              <label><input type="checkbox" id="env-enabled" checked /> Show site</label>
+              <label><input type="checkbox" id="env-horizon" checked /> Infinite horizon</label>
+            </div>
+            <div class="slider-row">
+              <span>Preset</span>
+              <select id="env-preset" class="tray-select" style="flex:1;max-width:none;">
+                <option value="studio_minimal">Studio Minimal</option>
+                <option value="suburban_green">Suburban Green</option>
+                <option value="coastal_slope">Coastal Slope</option>
+                <option value="forest_clearing">Forest Clearing</option>
+              </select>
+            </div>
+            <div class="slider-row">
+              <span>Terrain</span>
+              <select id="env-terrain-mode" class="tray-select" style="flex:1;max-width:none;">
+                <option value="flat">Flat</option>
+                <option value="slope">Gentle slope</option>
+                <option value="heightmap">Procedural heightmap</option>
+              </select>
+            </div>
+            <div class="slider-row" data-env-mode="heightmap">
+              <span>Relief</span>
+              <input type="range" id="env-amplitude" min="0" max="8" step="0.1" />
+              <span id="env-amplitude-lbl" class="mono-val"></span>
+            </div>
+            <div class="slider-row" data-env-mode="slope">
+              <span>Grade</span>
+              <input type="range" id="env-slope" min="0" max="0.2" step="0.005" />
+              <span id="env-slope-lbl" class="mono-val"></span>
+            </div>
+            <div class="slider-row" data-env-mode="slope">
+              <span>Falls to</span>
+              <input type="range" id="env-slope-dir" min="0" max="355" step="5" />
+              <span id="env-slope-dir-lbl" class="mono-val"></span>
+            </div>
+            <div class="slider-row">
+              <span>Site size</span>
+              <input type="range" id="env-size" min="30" max="240" step="5" />
+              <span id="env-size-lbl" class="mono-val"></span>
+            </div>
+            <div class="slider-row">
+              <span><label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="env-water" /> Water</label></span>
+              <input type="range" id="env-water-level" min="-6" max="0" step="0.05" />
+              <span id="env-water-level-lbl" class="mono-val"></span>
+            </div>
+            <div class="slider-row">
+              <span>Haze</span>
+              <input type="range" id="env-fog" min="0" max="0.02" step="0.0005" />
+              <span id="env-fog-lbl" class="mono-val"></span>
+            </div>
+            <div class="env-label">Foliage density</div>
+            <div class="env-seg" id="env-density">
+              <button class="mini-btn" data-density="off">Off</button>
+              <button class="mini-btn" data-density="low">Low</button>
+              <button class="mini-btn" data-density="medium">Medium</button>
+              <button class="mini-btn" data-density="high">High</button>
+            </div>
+            <div class="tray-btn-row">
+              <button id="btn-env-reseed" class="mini-btn" title="New random terrain and planting">New variation</button>
+              <button id="btn-env-terrain-edit" class="mini-btn" title="Sculpt the ground: drag to raise, Shift+drag to lower, Alt+drag to smooth">Terrain Edit</button>
+              <button id="btn-env-clear-edits" class="mini-btn danger" title="Remove all sculpting">Reset sculpting</button>
+            </div>
+            <div id="env-brush-rows" style="display:none;">
+              <div class="slider-row">
+                <span>Brush</span>
+                <input type="range" id="env-brush-radius" min="1" max="20" step="0.5" />
+                <span id="env-brush-radius-lbl" class="mono-val"></span>
+              </div>
+              <div class="slider-row">
+                <span>Strength</span>
+                <input type="range" id="env-brush-strength" min="0.02" max="0.5" step="0.01" />
+                <span id="env-brush-strength-lbl" class="mono-val"></span>
+              </div>
+              <div class="env-info">Drag to raise · Shift+drag to lower · Alt+drag to smooth. The building pad is protected. CAD tools are paused until you leave Terrain Edit.</div>
+            </div>
+            <div id="env-stats" class="env-info mono-val" style="text-align:left;"></div>
           </div>
         </section>
 

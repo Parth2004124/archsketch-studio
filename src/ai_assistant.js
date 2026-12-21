@@ -333,7 +333,8 @@ export class InbuiltAIAssistant {
       else if (lower.includes('sunset') || lower.includes('evening') || lower.includes('golden')) hr = 18.2;
 
       if (hr !== null) {
-        renderer.sun.hour = Math.max(5.5, Math.min(20.5, hr));
+        renderer.sun.hour = Math.max(0, Math.min(23.98, hr));
+        renderer.environment?.notifySunChanged();
         renderer.showShadows = true;
         const sh = document.getElementById('sun-hour');
         const sl = document.getElementById('sun-hour-lbl');
